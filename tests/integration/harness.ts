@@ -5,7 +5,7 @@ import {
   type ApiConfig,
   type LogEntry,
 } from '../../supabase/functions/pisga-2035-api/core.ts';
-import { createActivityDb, type SqlClient } from '../../supabase/functions/pisga-2035-api/db.ts';
+import { createActivityDb, POOLER_SAFE_OPTIONS, type SqlClient } from '../../supabase/functions/pisga-2035-api/db.ts';
 import { adminUrl, apiUrl } from '../helpers/localDb.ts';
 
 export const ADMIN_SECRET = 'integration-test-secret-0001';
@@ -35,7 +35,7 @@ export function newToken(): string {
 }
 
 export function createHarness(overrides: Partial<ApiConfig> = {}) {
-  const sql = postgres(apiUrl(), { prepare: false, max: 8, onnotice: () => {} });
+  const sql = postgres(apiUrl(), { ...POOLER_SAFE_OPTIONS, max: 8, onnotice: () => {} });
   const admin = postgres(adminUrl(), { prepare: false, max: 2, onnotice: () => {} });
   const notifications: Array<{ channelId: string; revision: number; urgent: boolean }> = [];
   const logs: LogEntry[] = [];

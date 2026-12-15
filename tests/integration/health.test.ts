@@ -10,7 +10,7 @@ import {
   createHandler,
   type LogEntry,
 } from '../../supabase/functions/pisga-2035-api/core.ts';
-import { createActivityDb, type SqlClient } from '../../supabase/functions/pisga-2035-api/db.ts';
+import { createActivityDb, POOLER_SAFE_OPTIONS, type SqlClient } from '../../supabase/functions/pisga-2035-api/db.ts';
 import { apiUrl } from '../helpers/localDb.ts';
 import { ADMIN_SECRET, ORIGIN, newToken } from './harness.ts';
 
@@ -18,7 +18,7 @@ const REF = 'abcdefghijklmnopqrst';
 const POOLER = 'aws-0-eu-central-1.pooler.supabase.com:6543/postgres';
 
 function handlerFor(url: string) {
-  const sql = postgres(url, { prepare: false, max: 1, onnotice: () => {}, connect_timeout: 3 });
+  const sql = postgres(url, { ...POOLER_SAFE_OPTIONS, max: 1, onnotice: () => {}, connect_timeout: 3 });
   const logs: LogEntry[] = [];
   const handler = createHandler({
     db: createActivityDb(sql as unknown as SqlClient),

@@ -11,7 +11,7 @@
 import { createServer } from 'node:http';
 import postgres from 'postgres';
 import { configFromEnv, createHandler } from '../supabase/functions/pisga-2035-api/core.ts';
-import { createActivityDb, type SqlClient } from '../supabase/functions/pisga-2035-api/db.ts';
+import { createActivityDb, POOLER_SAFE_OPTIONS, type SqlClient } from '../supabase/functions/pisga-2035-api/db.ts';
 import { apiUrl, ensureLocalDatabase } from '../tests/helpers/localDb.ts';
 
 const port = Number(process.env.PISGA_DEV_API_PORT ?? '8787');
@@ -22,7 +22,7 @@ process.env.PISGA2035_ALLOWED_ORIGINS ??= 'http://localhost:5173,http://127.0.0.
 
 await ensureLocalDatabase(process.argv.includes('--fresh'));
 
-const sql = postgres(apiUrl(), { prepare: false, max: 5, onnotice: () => {} });
+const sql = postgres(apiUrl(), { ...POOLER_SAFE_OPTIONS, max: 5, onnotice: () => {} });
 
 const handler = createHandler({
   db: createActivityDb(sql as unknown as SqlClient),

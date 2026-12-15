@@ -4,6 +4,21 @@
 
 import type { ActivityDb, DbResult } from './core.ts';
 
+/**
+ * Driver settings every postgres.js client of this API must use.
+ *
+ * The shared pooler in transaction mode supports neither prepared statements
+ * nor query pipelining. postgres.js pipelines by default: a query without
+ * parameters is sent on a connection that is still waiting for an earlier
+ * answer, and Supabase documents that this "can hang queries or return
+ * mismatched rows". Here that would mean one person receiving another
+ * person's data. max_pipeline 0 gives every query a connection of its own
+ * (see src/connection.js of postgres 3.4.x; the option is missing from the
+ * package's type definitions). It breaks sql.begin(), which this API does not
+ * use: every operation is a single call to one SQL function.
+ */
+export const POOLER_SAFE_OPTIONS = { prepare: false, max_pipeline: 0 } as const;
+
 /** The small part of the postgres.js client that this module needs. */
 export type SqlClient = (strings: TemplateStringsArray, ...values: never[]) => PromiseLike<Array<Record<string, unknown>>>;
 

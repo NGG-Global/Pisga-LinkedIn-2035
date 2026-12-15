@@ -17,7 +17,7 @@
 
 import postgres from 'npm:postgres@3.4.11';
 import { broadcastBody, checkDbUrl, configFromEnv, createCoalescingNotifier, createHandler, type LogEntry } from './core.ts';
-import { createActivityDb, type SqlClient } from './db.ts';
+import { createActivityDb, POOLER_SAFE_OPTIONS, type SqlClient } from './db.ts';
 
 declare const Deno: {
   env: { get(name: string): string | undefined };
@@ -35,11 +35,11 @@ if (dbUrlProblem) {
   console.error(JSON.stringify({ level: 'error', detail: `PISGA2035_DB_URL:${dbUrlProblem}` }));
 }
 
-// prepare:false keeps the client compatible with the transaction-mode pooler.
-// A small pool protects the shared project's connection budget.
+// POOLER_SAFE_OPTIONS keeps the client compatible with the transaction-mode
+// pooler. A small pool protects the shared project's connection budget.
 const poolMax = Number(env('PISGA2035_DB_POOL_MAX') ?? '3');
 const sql = postgres(dbUrlProblem || !dbUrl ? 'postgres://invalid.invalid/none' : dbUrl, {
-  prepare: false,
+  ...POOLER_SAFE_OPTIONS,
   max: Number.isInteger(poolMax) && poolMax >= 1 && poolMax <= 10 ? poolMax : 3,
   idle_timeout: 20,
   connect_timeout: 10,

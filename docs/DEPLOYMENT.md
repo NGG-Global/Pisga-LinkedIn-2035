@@ -391,6 +391,7 @@ alter role pisga_2035_api with nologin;
 - **קוד הצטרפות קצר.** לקוד בן ארבעה תווים יש כמיליון צירופים. כדי להקשות על ניחוש, כתובת ששלחה 40 קודים שגויים נחסמת לעשר דקות. המחיר: מי שנמצא באותה רשת עם המשתתפים יכול לגרום לחסימה זמנית של כולם.
 - **תוכן התמונות אינו נבדק.** השרת מוודא שהקובץ הוא JPEG קטן, לא מה מצולם בו. משתתף רואה רק את תמונות חברי הקבוצה שלו.
 - **איחוד ההודעות נשמר בזיכרון של מופע הפונקציה** (רלוונטי רק כש-Realtime מופעל). אם הפלטפורמה מריצה כמה מופעים, הודעה מאוחדת עשויה שלא להישלח. הדגימה המחזורית מכסה את המקרה בעיכוב של עד 20 שניות. הודעת ההגרלה אינה תלויה במנגנון הזה.
+- **הדרייבר וה-pooler.** לפי התיעוד של Supabase, הדרייבר postgres.js שולח כברירת מחדל שאילתות ברצף על אותו חיבור, ובשילוב עם ה-pooler הדבר עלול לתקוע שאילתות או להחזיר שורות שאינן תואמות. בפונקציה ההתנהגות הזאת מבוטלת, ובדיקה אוטומטית שעוקבת אחרי התעבורה מול בסיס הנתונים מוודאת זאת. הבדיקה נעשתה מול PostgreSQL מקומי ולא מול ה-pooler של Supabase, ולכן סשן הניסיון בד3 נשאר חובה.
 - **לא ניתן לבטל הגרלה.** לטעות אין תיקון מלבד פתיחת סשן חדש.
 - **גופן Ploni אינו נכלל.** האתר נבנה מהמאגר, והגופן אינו במאגר. שילובו דורש מאגר פרטי, אישור שהרישיון מכסה הטמעה באתר, והוספת הקבצים למאגר. עד אז מוצג הגופן Assistant.
 
@@ -420,6 +421,7 @@ Supabase:
 - פריסת פונקציות: https://supabase.com/docs/guides/functions/deploy
 - שגיאת Tenant or user not found: https://supabase.com/kb/troubleshooting/tenant-or-user-not-found
 - התחברות ל-Postgres ו-pooler: https://supabase.com/docs/guides/database/connecting-to-postgres
+- הדרייבר postgres.js מול ה-pooler: https://supabase.com/docs/guides/database/postgres-js
 - הגדרות Realtime: https://supabase.com/docs/guides/realtime/settings
 - מגבלות Realtime: https://supabase.com/docs/guides/realtime/limits
 - מגבלות Edge Functions: https://supabase.com/docs/guides/functions/limits
