@@ -30,6 +30,8 @@ interface RequestOptions {
   body?: unknown;
   auth?: { participant: string } | { admin: true };
   retry?: boolean;
+  /** Revision already held by this browser, sent as a header. */
+  revision?: number;
 }
 
 interface Envelope {
@@ -77,8 +79,12 @@ export class HttpActivityService implements ActivityService {
     this.retryDelaysMs = options.retryDelaysMs ?? [400, 1200];
   }
 
-  private async request(path: string, { method = 'GET', body, auth, retry = true }: RequestOptions = {}): Promise<Envelope> {
+  private async request(
+    path: string,
+    { method = 'GET', body, auth, retry = true, revision }: RequestOptions = {},
+  ): Promise<Envelope> {
     const headers: Record<string, string> = {};
+    if (revision !== undefined) headers['x-pisga-rev'] = String(revision);
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (this.options.supabaseKey) {
       // Lets the request through the gateway whether or not JWT verification is
@@ -143,7 +149,14 @@ export class HttpActivityService implements ActivityService {
     auth?: RequestOptions['auth'],
   ): Promise<T> {
     const cached = this.cache.get(cacheKey);
-    const envelope = await this.request(cached ? `${path}?rev=${cached.revision}` : path, { auth });
+    // With a token the request is preflighted anyway: a header keeps the URL
+    // stable so the browser reuses that preflight. Without a token a query
+    // parameter keeps the request "simple", with no preflight at all.
+    const envelope = !cached
+      ? await this.request(path, { auth })
+      : auth
+        ? await this.request(path, { auth, revision: cached.revision })
+        : await this.request(`${path}?rev=${cached.revision}`);
     if (envelope.unchanged && cached) return cached.value as T;
     const value = envelope[field] as T;
     this.cache.set(cacheKey, { revision: revisionOf(value), value });

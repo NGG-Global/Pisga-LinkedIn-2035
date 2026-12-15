@@ -18,6 +18,8 @@ export interface CallOptions {
   rawBody?: string;
   origin?: string;
   ip?: string;
+  /** Sent as the x-pisga-rev header, as the web app does. */
+  rev?: number | string;
 }
 
 export interface CallResult {
@@ -64,6 +66,7 @@ export function createHarness(overrides: Partial<ApiConfig> = {}) {
     if (options.origin) headers.set('origin', options.origin);
     if (options.token) headers.set('x-pisga-token', options.token);
     if (options.admin) headers.set('x-pisga-admin', options.admin);
+    if (options.rev !== undefined) headers.set('x-pisga-rev', String(options.rev));
     let body: string | undefined;
     if (options.rawBody !== undefined) body = options.rawBody;
     else if (options.body !== undefined) body = JSON.stringify(options.body);

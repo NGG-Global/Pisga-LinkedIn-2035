@@ -760,6 +760,16 @@ describe('change notifications and revisions', () => {
     // The shortcut is not a way around authorisation.
     expect((await h.call('GET', `/sessions/${session.code}/me?rev=${revision}`, { token: newToken() })).status).toBe(401);
     expect((await h.call('GET', `/sessions/${session.code}/me?rev=abc`, { token: p.token })).status).toBe(400);
+
+    // The web app sends the revision in a header, so the address of a poll never changes.
+    const current = changed.body.snapshot.session.revision;
+    const byHeader = await h.call('GET', `/sessions/${session.code}/me`, { token: p.token, rev: current });
+    expect(byHeader.body).toMatchObject({ ok: true, unchanged: true, revision: current });
+    const stale = await h.call('GET', `/sessions/${session.code}/me`, { token: p.token, rev: revision });
+    expect(stale.body.snapshot.session.revision).toBe(current);
+    expect((await h.call('GET', `/admin/sessions/${session.id}`, { admin, rev: current })).body.unchanged).toBe(true);
+    expect((await h.call('GET', `/sessions/${session.code}/me`, { token: p.token, rev: 'abc' })).status).toBe(400);
+    expect((await h.call('GET', `/sessions/${session.code}/me`, { token: newToken(), rev: current })).status).toBe(401);
   });
 
   it('can hide aggregate counts from participants (decision D2)', async () => {
@@ -785,6 +795,8 @@ describe('HTTP surface', () => {
     const preflight = await h.call('OPTIONS', '/sessions/ABCD/join', { origin: ORIGIN });
     expect(preflight.status).toBe(204);
     expect(preflight.headers.get('access-control-allow-headers')).toContain('x-pisga-token');
+    expect(preflight.headers.get('access-control-allow-headers')).toContain('x-pisga-rev');
+    expect(preflight.headers.get('access-control-max-age')).toBe('600');
   });
 
   it('returns 404 for unknown routes and methods', async () => {

@@ -67,3 +67,7 @@ select (select count(*) from pisga_2035.sessions)     as sessions,
        pg_size_pretty(sum(pg_total_relation_size(c.oid))) as total_size
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
  where n.nspname = 'pisga_2035' and c.relkind = 'r';
+
+-- 6. Size of the whole database. On the Free plan the allowance is shared by
+--    every application in the project, so check it before and after an event.
+select pg_size_pretty(pg_database_size(current_database())) as whole_database;

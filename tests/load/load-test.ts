@@ -129,7 +129,9 @@ async function main() {
         const saved = await call('submit', `/sessions/${session.code}/me/submit`, { method: 'POST', headers, body });
         submitted = saved.status === 200;
       }
-      const me = await call('poll me', `/sessions/${session.code}/me${revision === null ? '' : `?rev=${revision}`}`, { headers });
+      const me = await call('poll me', `/sessions/${session.code}/me`, {
+        headers: revision === null ? headers : { ...headers, 'x-pisga-rev': String(revision) },
+      });
       const snapshot = me.body.snapshot as (Snapshot & { session: { revision: number } }) | undefined;
       if (snapshot) {
         revision = snapshot.session.revision;

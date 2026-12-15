@@ -7,9 +7,9 @@
 // Optional:
 //   PISGA2035_SHARE_COUNTS, PISGA2035_MAX_PARTICIPANTS,
 //   PISGA2035_ADMIN_TOKEN_TTL_MINUTES,
-//   PISGA2035_REALTIME_KEY               the project's publishable (or legacy anon) key
+//   PISGA2035_REALTIME                   set to "on" to send Realtime change notifications (default: none are sent)
+//   PISGA2035_REALTIME_KEY               the project's publishable (or legacy anon) key, used when Realtime is on
 //   PISGA2035_BROADCAST_MIN_INTERVAL_MS  minimum time between two notifications of one session (default 5000)
-//   PISGA2035_REALTIME                   set to "off" to send no Realtime notifications at all
 //   PISGA2035_DB_POOL_MAX                database connections held by one function instance (default 3, 1-10)
 //
 // SUPABASE_URL is provided by the platform. The key is used only to send the
@@ -59,7 +59,9 @@ function publishableKey(): string | undefined {
 }
 
 const supabaseUrl = env('SUPABASE_URL');
-const realtimeOff = (env('PISGA2035_REALTIME') ?? '').toLowerCase() === 'off';
+// Realtime is opt-in. Its quota belongs to the whole Supabase project, which
+// this app shares with others, so nothing is sent unless an operator asks for it.
+const realtimeOn = (env('PISGA2035_REALTIME') ?? '').toLowerCase() === 'on';
 const realtimeKey = env('PISGA2035_REALTIME_KEY') ?? env('SUPABASE_ANON_KEY') ?? publishableKey();
 const interval = Number(env('PISGA2035_BROADCAST_MIN_INTERVAL_MS') ?? '5000');
 
@@ -71,7 +73,7 @@ function log(entry: LogEntry): void {
 }
 
 async function sendBroadcast(channelId: string, revision: number): Promise<void> {
-  if (realtimeOff || !supabaseUrl || !realtimeKey) return;
+  if (!realtimeOn || !supabaseUrl || !realtimeKey) return;
   try {
     const response = await fetch(`${supabaseUrl}/realtime/v1/api/broadcast`, {
       method: 'POST',

@@ -129,7 +129,7 @@ const MAX_CODE_MISSES = 40;
 const CODE_RE = /^[A-HJ-NP-Z2-9]{4}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
-const ALLOWED_HEADERS = 'authorization, apikey, content-type, x-client-info, x-pisga-token, x-pisga-admin';
+const ALLOWED_HEADERS = 'authorization, apikey, content-type, x-client-info, x-pisga-token, x-pisga-admin, x-pisga-rev';
 
 const encoder = new TextEncoder();
 
@@ -316,8 +316,13 @@ export function createHandler(deps: ApiDeps): (req: Request) => Promise<Response
     throw new ApiError('INVALID_INPUT');
   }
 
-  function knownRevision(url: URL): number | null {
-    const raw = url.searchParams.get('rev');
+  /**
+   * The revision the client already holds. Requests that carry a token send it
+   * in a header: the address then stays the same from poll to poll, so the
+   * browser reuses one CORS preflight instead of sending one per poll.
+   */
+  function knownRevision(req: Request, url: URL): number | null {
+    const raw = req.headers.get('x-pisga-rev') ?? url.searchParams.get('rev');
     if (raw === null) return null;
     if (!/^\d{1,15}$/.test(raw)) throw new ApiError('INVALID_INPUT');
     return Number(raw);
@@ -441,7 +446,7 @@ export function createHandler(deps: ApiDeps): (req: Request) => Promise<Response
         name: 'GET /admin/sessions/:id',
         run: async () => {
           await requireAdmin(req);
-          const result = unwrap(await db.adminSession(parseSessionId(c), knownRevision(url)));
+          const result = unwrap(await db.adminSession(parseSessionId(c), knownRevision(req, url)));
           return result.unchanged ? { unchanged: true, revision: result.revision } : { snapshot: result.snapshot };
         },
       };
@@ -470,7 +475,7 @@ export function createHandler(deps: ApiDeps): (req: Request) => Promise<Response
         run: async () => {
           await limit(req, 'public', 600, 60);
           const result = await guarded(req, async () =>
-            unwrap(await db.publicSession(parseCode(b), knownRevision(url))),
+            unwrap(await db.publicSession(parseCode(b), knownRevision(req, url))),
           );
           return result.unchanged ? { unchanged: true, revision: result.revision } : { session: result.session };
         },
@@ -501,7 +506,7 @@ export function createHandler(deps: ApiDeps): (req: Request) => Promise<Response
         run: async () => {
           const hash = await participantHash(req);
           const result = await asParticipant(async () =>
-            unwrap(await db.me(parseCode(b), hash, knownRevision(url), config.shareCounts)),
+            unwrap(await db.me(parseCode(b), hash, knownRevision(req, url), config.shareCounts)),
           );
           return result.unchanged ? { unchanged: true, revision: result.revision } : { snapshot: result.snapshot };
         },
