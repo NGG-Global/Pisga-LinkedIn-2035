@@ -89,6 +89,67 @@ export interface ApiDeps {
   notify(channelId: string, revision: number, urgent: boolean): void;
   log(entry: LogEntry): void;
   now?(): number;
+  /** Set when the connection string is unusable. The database is then never contacted. */
+  dbUrlProblem?: DbUrlProblem | null;
+}
+
+/** What is wrong with the connection string itself, found without connecting. */
+export type DbUrlProblem = 'url_not_set' | 'url_malformed' | 'url_wrong_user' | 'url_placeholder_password';
+
+/** Why a connection attempt failed, in terms an operator can act on. */
+export type DbConnectProblem =
+  | 'login_refused'
+  | 'user_not_known_to_pooler'
+  | 'address_not_found'
+  | 'timeout'
+  | 'connection_closed'
+  | 'too_many_connections'
+  | 'other';
+
+/** The only database role this API is allowed to run as. */
+export const DB_ROLE = 'pisga_2035_api';
+
+/**
+ * Checks the connection string without connecting and without revealing it.
+ * The API refuses to run as any role other than its own restricted one: with
+ * the project's main user it would hold rights over every application.
+ */
+export function checkDbUrl(raw: string | undefined): DbUrlProblem | null {
+  if (!raw || !raw.trim()) return 'url_not_set';
+  let parsed: URL;
+  try {
+    parsed = new URL(raw.trim());
+  } catch {
+    return 'url_malformed';
+  }
+  if (!/^postgres(ql)?:$/.test(parsed.protocol) || !parsed.hostname) return 'url_malformed';
+  let user: string;
+  let password: string;
+  try {
+    user = decodeURIComponent(parsed.username);
+    password = decodeURIComponent(parsed.password);
+  } catch {
+    return 'url_malformed';
+  }
+  // Direct connections use the bare role name, the pooler adds ".<project ref>".
+  if (user !== DB_ROLE && !user.startsWith(`${DB_ROLE}.`)) return 'url_wrong_user';
+  if (!password || /[<>[\]]/.test(password) || /password/i.test(password)) return 'url_placeholder_password';
+  return null;
+}
+
+/** Maps a driver error to a cause. Only codes and fixed phrases are read; nothing is echoed. */
+export function classifyDbError(error: unknown): { problem: DbConnectProblem; code: string } {
+  const e = (error ?? {}) as { code?: unknown; name?: unknown; message?: unknown; errno?: unknown };
+  const code = typeof e.code === 'string' ? e.code : typeof e.errno === 'string' ? e.errno : typeof e.name === 'string' ? e.name : 'error';
+  const message = typeof e.message === 'string' ? e.message.toLowerCase() : '';
+  let problem: DbConnectProblem = 'other';
+  if (message.includes('tenant or user not found') || message.includes('tenant/user')) problem = 'user_not_known_to_pooler';
+  else if (code === '28P01' || code === '28000' || message.includes('password authentication failed')) problem = 'login_refused';
+  else if (code === '53300') problem = 'too_many_connections';
+  else if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || message.includes('getaddrinfo') || message.includes('dns error')) problem = 'address_not_found';
+  else if (code === 'CONNECT_TIMEOUT' || code === 'ETIMEDOUT' || code === 'TimedOut') problem = 'timeout';
+  else if (['ECONNREFUSED', 'ECONNRESET', 'CONNECTION_CLOSED', 'CONNECTION_ENDED', 'CONNECTION_DESTROYED', 'ConnectionRefused', 'ConnectionReset'].includes(code)) problem = 'connection_closed';
+  return { problem, code: /^[A-Za-z0-9_]{1,40}$/.test(code) ? code : 'error' };
 }
 
 const STATUS_BY_CODE: Record<ErrorCode, number> = {
@@ -372,33 +433,50 @@ export function createHandler(deps: ApiDeps): (req: Request) => Promise<Response
     return headers;
   }
 
-  type Route = { name: string; run: () => Promise<Record<string, unknown>> };
+  type Route = { name: string; run: () => Promise<Record<string, unknown>>; detail?: string };
 
   function match(req: Request, url: URL, segments: string[]): Route | null {
     const method = req.method;
     const [a, b, c, d] = segments;
 
     if (method === 'GET' && segments.length === 1 && a === 'health') {
-      return {
+      const route: Route = {
         name: 'GET /health',
         run: async () => {
           // Tells an operator what is missing, without revealing anything else.
           let database: 'ok' | 'unreachable' | 'schema_missing' = 'ok';
-          try {
-            await db.ping();
-          } catch {
+          let problem: DbUrlProblem | DbConnectProblem | undefined;
+          if (deps.dbUrlProblem) {
             database = 'unreachable';
+            problem = deps.dbUrlProblem;
+            route.detail = `database:${problem}`;
+          } else {
+            try {
+              await db.ping();
+            } catch (error) {
+              const cause = classifyDbError(error);
+              database = 'unreachable';
+              problem = cause.problem;
+              route.detail = `database:${cause.problem}:${cause.code}`;
+            }
           }
           if (database === 'ok') {
             try {
               await db.rateCheck('health', 1, 60);
-            } catch {
+            } catch (error) {
               database = 'schema_missing';
+              route.detail = `database:schema_missing:${classifyDbError(error).code}`;
             }
           }
-          return { status: database === 'ok' && configured ? 'ok' : 'not_ready', configured, database };
+          return {
+            status: database === 'ok' && configured ? 'ok' : 'not_ready',
+            configured,
+            database,
+            ...(problem ? { problem } : {}),
+          };
         },
       };
+      return route;
     }
 
     if (method === 'POST' && segments.length === 2 && a === 'admin' && b === 'login') {
@@ -588,7 +666,12 @@ export function createHandler(deps: ApiDeps): (req: Request) => Promise<Response
         detail = 'PISGA2035_ADMIN_SECRET is missing or shorter than 16 characters';
         throw new ApiError('SERVER_ERROR');
       }
+      if (deps.dbUrlProblem && routeName !== 'GET /health') {
+        detail = `PISGA2035_DB_URL:${deps.dbUrlProblem}`;
+        throw new ApiError('SERVER_ERROR');
+      }
       body = { ok: true, ...(await route.run()), requestId };
+      detail = route.detail;
     } catch (error) {
       const apiError = error instanceof ApiError ? error : new ApiError('SERVER_ERROR');
       if (!(error instanceof ApiError)) {
@@ -607,7 +690,7 @@ export function createHandler(deps: ApiDeps): (req: Request) => Promise<Response
     }
 
     deps.log({
-      level: status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info',
+      level: status >= 500 ? 'error' : status >= 400 || detail ? 'warn' : 'info',
       requestId,
       route: routeName,
       method: req.method,

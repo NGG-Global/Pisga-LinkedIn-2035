@@ -208,7 +208,24 @@ https://<PROJECT-REF>.supabase.co/functions/v1/pisga-2035-api/health
 | `"configured":false` | קוד המנחה חסר או קצר מ-16 תווים |
 | שגיאת 401 עם `Invalid JWT` או דומה | הפונקציה נפרסה עם אימות JWT. מריצים שוב את ג7 |
 
-מיד אחרי הגדרת הסיסמה ייתכן שההתחברות תיכשל לזמן קצר. איני יודע תוך כמה זמן ה-pooler מזהה תפקיד חדש, ומומלץ להמתין דקה ולרענן.
+כאשר מוצג `"database":"unreachable"`, מופיע לצדו השדה `problem` שמציין את הסיבה:
+
+| `problem` | משמעות | טיפול |
+| --- | --- | --- |
+| `url_not_set` | הסוד `PISGA2035_DB_URL` אינו קיים | בודקים את שם הסוד במסך הסודות, ראו ג5 |
+| `url_malformed` | המחרוזת אינה כתובת תקינה | מרכיבים אותה מחדש לפי ג4. סיסמה עם תווים מיוחדים משבשת אותה |
+| `url_wrong_user` | שם המשתמש אינו `pisga_2035_api.<PROJECT-REF>` | הוזנה המחרוזת של `postgres` מחלון Connect. מחליפים את שם המשתמש ואת הסיסמה לפי ג4 |
+| `url_placeholder_password` | הסיסמה חסרה, או שנשארו בה סוגריים מהתבנית | מציבים את הסיסמה מג3 בלי `<` ו-`>` |
+| `login_refused` | בסיס הנתונים דחה את ההתחברות | הסיסמה במחרוזת שונה מזו שנקבעה בג3, או שג3 לא בוצע. מריצים שוב את ג3 ומעדכנים את הסוד |
+| `user_not_known_to_pooler` | ה-pooler אינו מזהה את הצירוף של כתובת השרת ושם המשתמש | בודקים שכתובת השרת הועתקה מחלון Connect ושמזהה הפרויקט מופיע אחרי הנקודה בשם המשתמש |
+| `address_not_found` | כתובת השרת אינה קיימת | מעתיקים אותה מחדש מחלון Connect |
+| `timeout` או `connection_closed` | השרת אינו עונה | בודקים שהפרויקט אינו מושהה ושהיציאה היא 6543. לפי התיעוד, סירוב חיבור עשוי לנבוע גם מחסימת כתובת אחרי ניסיונות כושלים |
+| `too_many_connections` | מכסת החיבורים של הפרויקט מלאה | ממתינים ומנסים שוב. אם זה חוזר, מדווחים לבעל הפרויקט |
+| `other` | סיבה שלא זוהתה | שולחים אליי את השורה מיומן הפונקציה שמתחילה ב-`database:` |
+
+הפונקציה מסרבת לפעול עם משתמש שאינו `pisga_2035_api`. זה מכוון: עם המשתמש הראשי היא הייתה מקבלת הרשאות על כל היישומים בפרויקט.
+
+לפי התיעוד, סוד שעודכן נקרא על ידי הפונקציה מיד וללא פריסה מחדש. אם התוצאה אינה משתנה, ממתינים דקה ומרעננים. איני יודע תוך כמה זמן ה-pooler מזהה תפקיד חדש או סיסמה שהוחלפה.
 
 ---
 
@@ -401,6 +418,7 @@ Supabase:
 - אסימוני גישה מצומצמים: https://supabase.com/docs/guides/platform/personal-access-tokens
 - סודות של Edge Functions: https://supabase.com/docs/guides/functions/secrets
 - פריסת פונקציות: https://supabase.com/docs/guides/functions/deploy
+- שגיאת Tenant or user not found: https://supabase.com/kb/troubleshooting/tenant-or-user-not-found
 - התחברות ל-Postgres ו-pooler: https://supabase.com/docs/guides/database/connecting-to-postgres
 - הגדרות Realtime: https://supabase.com/docs/guides/realtime/settings
 - מגבלות Realtime: https://supabase.com/docs/guides/realtime/limits

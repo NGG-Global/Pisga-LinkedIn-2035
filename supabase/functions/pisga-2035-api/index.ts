@@ -16,7 +16,7 @@
 // Realtime Broadcast notification; it is never a privileged key.
 
 import postgres from 'npm:postgres@3.4.11';
-import { broadcastBody, configFromEnv, createCoalescingNotifier, createHandler, type LogEntry } from './core.ts';
+import { broadcastBody, checkDbUrl, configFromEnv, createCoalescingNotifier, createHandler, type LogEntry } from './core.ts';
 import { createActivityDb, type SqlClient } from './db.ts';
 
 declare const Deno: {
@@ -27,15 +27,18 @@ declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void } | unde
 
 const env = (name: string) => Deno.env.get(name);
 
-const dbUrl = env('PISGA2035_DB_URL');
-if (!dbUrl) {
-  console.error(JSON.stringify({ level: 'error', detail: 'PISGA2035_DB_URL is not set' }));
+const dbUrl = env('PISGA2035_DB_URL')?.trim();
+// Checked before any connection is made. With an unusable string, or one that
+// names another role, the database is never contacted: see checkDbUrl.
+const dbUrlProblem = checkDbUrl(dbUrl);
+if (dbUrlProblem) {
+  console.error(JSON.stringify({ level: 'error', detail: `PISGA2035_DB_URL:${dbUrlProblem}` }));
 }
 
 // prepare:false keeps the client compatible with the transaction-mode pooler.
 // A small pool protects the shared project's connection budget.
 const poolMax = Number(env('PISGA2035_DB_POOL_MAX') ?? '3');
-const sql = postgres(dbUrl ?? 'postgres://invalid.invalid/none', {
+const sql = postgres(dbUrlProblem || !dbUrl ? 'postgres://invalid.invalid/none' : dbUrl, {
   prepare: false,
   max: Number.isInteger(poolMax) && poolMax >= 1 && poolMax <= 10 ? poolMax : 3,
   idle_timeout: 20,
@@ -97,6 +100,7 @@ async function sendBroadcast(channelId: string, revision: number): Promise<void>
 const handler = createHandler({
   db: createActivityDb(sql as unknown as SqlClient),
   config: configFromEnv(env),
+  dbUrlProblem,
   log,
   notify: createCoalescingNotifier(sendBroadcast, {
     intervalMs: Number.isFinite(interval) && interval >= 0 ? interval : 5000,
