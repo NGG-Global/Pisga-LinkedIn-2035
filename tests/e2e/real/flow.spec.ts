@@ -181,6 +181,10 @@ test('profile photo: chosen on the phone, saved with the card, shown to the part
   // before the draw nobody else has the picture
   expect(yoav.received.join('\n')).not.toContain('data:image');
 
+  // The facilitator confirms the numbers on screen. Until the dashboard has
+  // caught up with the late arrival, a confirmation would be turned back as
+  // stale and asked again, which is the designed behaviour, not this test's subject.
+  await expect(admin.getByText('מאחר', { exact: true })).toBeVisible();
   await runDraw(admin, 2);
   await reachResult(yoav.page);
   const partnerPhoto = yoav.page.locator('.pz-partner__avatar img');
