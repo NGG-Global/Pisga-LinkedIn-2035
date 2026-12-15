@@ -42,7 +42,11 @@ function contentSecurityPolicy(env: Record<string, string>): Plugin {
   };
 }
 
-/** Static hosts that serve 404.html for unknown paths (GitHub Pages and others) get the app shell. */
+/**
+ * Only for hosts that have no single-page-application setting and serve
+ * 404.html for unknown paths (GitHub Pages). Enabled with VITE_SPA_404=true.
+ * Cloudflare needs no such file: see wrangler.jsonc.
+ */
 function spaFallback(): Plugin {
   let outDir = 'dist';
   return {
@@ -61,7 +65,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
   return {
     base: env.VITE_BASE_PATH || '/',
-    plugins: [react(), contentSecurityPolicy(env), spaFallback()],
+    plugins: [react(), contentSecurityPolicy(env), ...(env.VITE_SPA_404 === 'true' ? [spaFallback()] : [])],
     build: { sourcemap: false, target: 'es2020' },
     server: { port: 5173, strictPort: true },
     preview: { port: 4173, strictPort: true },

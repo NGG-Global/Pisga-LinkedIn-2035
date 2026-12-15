@@ -1,0 +1,15 @@
+// Cloudflare hosting of the web app: static files only, no server code.
+// The data layer is the Supabase Edge Function, not Cloudflare.
+//
+// "name" must be identical to the name of the Worker in the Cloudflare dashboard.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pisga-linkedin-2035",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    // /join/<code>, /admin and /present/<code> are routes of one page:
+    // any path that is not a file is answered with index.html.
+    "not_found_handling": "single-page-application"
+  }
+}

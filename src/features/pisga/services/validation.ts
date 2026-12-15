@@ -3,6 +3,20 @@ import type { Answers } from '../types';
 export const NAME_MAX = 40;
 export const ANSWER_MAX = 500;
 export const ANSWER_NEAR_LIMIT = 450;
+/** Target size of the photo after downscaling in the browser, as a data URL. */
+export const PHOTO_TARGET_CHARS = 110_000;
+/** What the server accepts. Keep in step with MAX_PHOTO_CHARS in the API core. */
+export const PHOTO_MAX_CHARS = 140_000;
+
+/** A small JPEG data URL: the only form of photo that leaves the device. */
+export function isAcceptablePhoto(value: string): boolean {
+  return (
+    value.length >= 100 &&
+    value.length <= PHOTO_MAX_CHARS &&
+    value.startsWith('data:image/jpeg;base64,/9j/') &&
+    /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
+  );
+}
 
 /** Collapses whitespace. Returns null when the name is empty or too long. */
 export function normaliseName(value: string): string | null {

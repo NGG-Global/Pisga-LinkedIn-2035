@@ -46,6 +46,9 @@ export function ParticipantApp() {
   const [lightbox, setLightbox] = useState(false);
   const [revealSeen, setRevealSeen] = useState(() => revealStore.seen(code));
   const [photo, setPhotoState] = useState<string | null>(() => (config.features.photo ? photoStore.get(code) : null));
+  const [partnerPhotos, setPartnerPhotos] = useState<Record<string, string>>({});
+  const [photoAttempt, setPhotoAttempt] = useState(0);
+  const photosLoaded = useRef(false);
   const lastCounts = useRef<MeSnapshot['counts']>(null);
 
   const me = useLiveQuery<MeSnapshot>({
@@ -113,7 +116,7 @@ export function ParticipantApp() {
     async (answers: Answers) => {
       try {
         // The UI moves on only after the server has really stored the card.
-        const saved = await service.submitCard(code, answers);
+        const saved = await service.submitCard(code, answers, config.features.photo ? photo : null);
         draftStore.clear(code);
         setSeed(saved);
         me.setData(saved);
@@ -123,7 +126,7 @@ export function ParticipantApp() {
         throw error;
       }
     },
-    [code, service, me],
+    [code, service, me, photo],
   );
 
   const setPhoto = useCallback(
@@ -136,6 +139,37 @@ export function ParticipantApp() {
 
   const state = snapshot?.me.state ?? null;
   if (snapshot?.counts) lastCounts.current = snapshot.counts;
+
+  // Photos are fetched once, apart from the polled snapshot: the partners'
+  // after the draw, and the participant's own when this device lost its copy.
+  const partnersHavePhotos = state === 'assigned' && (snapshot?.partners ?? []).some((partner) => partner.hasPhoto);
+  const ownPhotoMissing = snapshot?.me.hasPhoto === true && photo === null;
+  const needPhotos = config.features.photo && (partnersHavePhotos || ownPhotoMissing);
+  useEffect(() => {
+    if (!needPhotos || photosLoaded.current) return undefined;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    service
+      .getPhotos(code)
+      .then((set) => {
+        if (cancelled) return;
+        // Before the draw only the own photo comes back; ask again once partners are known.
+        photosLoaded.current = partnersHavePhotos;
+        if (set.me) {
+          setPhotoState(set.me);
+          photoStore.set(code, set.me);
+        }
+        setPartnerPhotos(Object.fromEntries(set.partners.map((entry) => [entry.shortCode, entry.image])));
+      })
+      .catch(() => {
+        // The letter avatars stay; try a few more times, then leave it.
+        if (!cancelled && photoAttempt < 4) timer = setTimeout(() => setPhotoAttempt((n) => n + 1), 3000);
+      });
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [needPhotos, partnersHavePhotos, code, service, photoAttempt]);
 
   // The draw happened while the card was open over the waiting screen: stay there.
   const heldOnWaiting = lightbox && (state === 'assigned' || state === 'unmatched');
@@ -242,6 +276,7 @@ export function ParticipantApp() {
             me={person}
             photo={photo}
             partners={partners}
+            partnerPhotos={partnerPhotos}
             onShowCard={() => navigate(`${basePath}/my-card`)}
           />
         )}

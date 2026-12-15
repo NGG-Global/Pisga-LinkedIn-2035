@@ -36,13 +36,22 @@ export interface DbResult {
 export interface ActivityDb {
   ping(): Promise<void>;
   rateLimit(bucket: string, limit: number, windowSeconds: number): Promise<boolean>;
+  /** Reads a counter without adding to it. */
+  rateCheck(bucket: string, limit: number, windowSeconds: number): Promise<boolean>;
   createSession(title: string): Promise<DbResult>;
   listSessions(): Promise<DbResult>;
   adminSession(sessionId: string, knownRevision: number | null): Promise<DbResult>;
   publicSession(code: string, knownRevision: number | null): Promise<DbResult>;
   join(code: string, name: string, tokenHash: string, shareCounts: boolean, maxParticipants: number): Promise<DbResult>;
   me(code: string, tokenHash: string, knownRevision: number | null, shareCounts: boolean): Promise<DbResult>;
-  submit(code: string, tokenHash: string, answers: [string, string, string, string], shareCounts: boolean): Promise<DbResult>;
+  submit(
+    code: string,
+    tokenHash: string,
+    answers: [string, string, string, string],
+    shareCounts: boolean,
+    photo: string | null,
+  ): Promise<DbResult>;
+  photos(code: string, tokenHash: string): Promise<DbResult>;
   draw(sessionId: string, expectedRevision: number): Promise<DbResult>;
 }
 
@@ -55,6 +64,8 @@ export interface ApiConfig {
   shareCounts: boolean;
   maxParticipants: number;
   adminTokenTtlMinutes: number;
+  /** D1: accept a profile photo with the card and show it to the partners after the draw. */
+  photos: boolean;
 }
 
 export interface LogEntry {
@@ -108,7 +119,14 @@ const MESSAGE_BY_CODE: Record<ErrorCode, string> = {
 
 export const FUNCTION_NAME = 'pisga-2035-api';
 const MAX_BODY_BYTES = 32 * 1024;
-const CODE_RE = /^[A-HJ-NP-Z2-9]{6,12}$/;
+/** The card request may carry a photo. */
+const MAX_CARD_BODY_BYTES = 200 * 1024;
+/** A photo is a JPEG data URL of at most ~100 KB, produced by the browser's own downscaling. */
+const MAX_PHOTO_CHARS = 140_000;
+const PHOTO_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
+/** Wrong session codes one address may try in ten minutes before it is turned away. */
+const MAX_CODE_MISSES = 40;
+const CODE_RE = /^[A-HJ-NP-Z2-9]{4}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 const ALLOWED_HEADERS = 'authorization, apikey, content-type, x-client-info, x-pisga-token, x-pisga-admin';
@@ -229,17 +247,65 @@ export function createHandler(deps: ApiDeps): (req: Request) => Promise<Response
     return sha256Hex(token);
   }
 
-  async function limit(req: Request, action: string, max: number, windowSeconds: number): Promise<void> {
+  async function bucket(req: Request, action: string): Promise<string> {
     const forwarded = req.headers.get('x-forwarded-for') ?? '';
     const ip = forwarded.split(',')[0].trim() || 'unknown';
     const digest = await crypto.subtle.sign('HMAC', await ipKey(), encoder.encode(ip));
-    const allowed = await db.rateLimit(`${action}:${toHex(digest).slice(0, 32)}`, max, windowSeconds);
+    return `${action}:${toHex(digest).slice(0, 32)}`;
+  }
+
+  async function limit(req: Request, action: string, max: number, windowSeconds: number): Promise<void> {
+    const allowed = await db.rateLimit(await bucket(req, action), max, windowSeconds);
     if (!allowed) throw new ApiError('RATE_LIMITED');
   }
 
-  async function readJson(req: Request): Promise<Record<string, unknown>> {
+  /**
+   * A session code is short, so guessing must be made slow. Every wrong code
+   * is counted per address; an address that has used up its allowance is
+   * turned away BEFORE the lookup, so it cannot learn whether a code exists.
+   */
+  async function guarded<T>(req: Request, lookup: () => Promise<T>): Promise<T> {
+    const key = await bucket(req, 'miss');
+    if (!(await db.rateCheck(key, MAX_CODE_MISSES, 600))) throw new ApiError('RATE_LIMITED');
+    try {
+      return await lookup();
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'SESSION_NOT_FOUND') {
+        await db.rateLimit(key, 1_000_000, 600);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Requests that carry a participant token answer "not authorised" for an
+   * unknown session too. Otherwise they would tell a guesser which codes exist.
+   */
+  async function asParticipant<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'SESSION_NOT_FOUND') throw new ApiError('UNAUTHORIZED');
+      throw error;
+    }
+  }
+
+  /** Accepts only what the browser's own downscaling produces: a small JPEG data URL. */
+  function parsePhoto(raw: unknown): string | null {
+    if (raw === null || raw === undefined || !config.photos) return null;
+    if (typeof raw !== 'string' || raw.length < 100 || raw.length > MAX_PHOTO_CHARS || !PHOTO_RE.test(raw)) {
+      throw new ApiError('INVALID_INPUT');
+    }
+    // JPEG files start with FF D8 FF, which is "/9j/" in base64.
+    if (!raw.startsWith('data:image/jpeg;base64,/9j/')) throw new ApiError('INVALID_INPUT');
+    return raw;
+  }
+
+  async function readJson(req: Request, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
+    const declared = Number(req.headers.get('content-length') ?? '0');
+    if (Number.isFinite(declared) && declared > maxBytes) throw new ApiError('INVALID_INPUT');
     const text = await req.text();
-    if (encoder.encode(text).length > MAX_BODY_BYTES) throw new ApiError('INVALID_INPUT');
+    if (encoder.encode(text).length > maxBytes) throw new ApiError('INVALID_INPUT');
     if (!text) return {};
     try {
       const parsed: unknown = JSON.parse(text);
@@ -311,8 +377,21 @@ export function createHandler(deps: ApiDeps): (req: Request) => Promise<Response
       return {
         name: 'GET /health',
         run: async () => {
-          await db.ping();
-          return { status: 'ok', configured };
+          // Tells an operator what is missing, without revealing anything else.
+          let database: 'ok' | 'unreachable' | 'schema_missing' = 'ok';
+          try {
+            await db.ping();
+          } catch {
+            database = 'unreachable';
+          }
+          if (database === 'ok') {
+            try {
+              await db.rateCheck('health', 1, 60);
+            } catch {
+              database = 'schema_missing';
+            }
+          }
+          return { status: database === 'ok' && configured ? 'ok' : 'not_ready', configured, database };
         },
       };
     }
@@ -390,7 +469,9 @@ export function createHandler(deps: ApiDeps): (req: Request) => Promise<Response
         name: 'GET /sessions/:code/public',
         run: async () => {
           await limit(req, 'public', 600, 60);
-          const result = unwrap(await db.publicSession(parseCode(b), knownRevision(url)));
+          const result = await guarded(req, async () =>
+            unwrap(await db.publicSession(parseCode(b), knownRevision(url))),
+          );
           return result.unchanged ? { unchanged: true, revision: result.revision } : { session: result.session };
         },
       };
@@ -401,12 +482,13 @@ export function createHandler(deps: ApiDeps): (req: Request) => Promise<Response
         name: 'POST /sessions/:code/join',
         run: async () => {
           await limit(req, 'join', 240, 60);
-          const code = parseCode(b);
           const hash = await participantHash(req);
           const body = await readJson(req);
           const name = normaliseName(body.name);
           if (!name) throw new ApiError('INVALID_INPUT');
-          const result = unwrap(await db.join(code, name, hash, config.shareCounts, config.maxParticipants));
+          const result = await guarded(req, async () =>
+            unwrap(await db.join(parseCode(b), name, hash, config.shareCounts, config.maxParticipants)),
+          );
           if (!result.resumed) announce(result.snapshot);
           return { snapshot: result.snapshot, resumed: result.resumed === true };
         },
@@ -417,9 +499,10 @@ export function createHandler(deps: ApiDeps): (req: Request) => Promise<Response
       return {
         name: 'GET /sessions/:code/me',
         run: async () => {
-          const code = parseCode(b);
           const hash = await participantHash(req);
-          const result = unwrap(await db.me(code, hash, knownRevision(url), config.shareCounts));
+          const result = await asParticipant(async () =>
+            unwrap(await db.me(parseCode(b), hash, knownRevision(url), config.shareCounts)),
+          );
           return result.unchanged ? { unchanged: true, revision: result.revision } : { snapshot: result.snapshot };
         },
       };
@@ -429,17 +512,37 @@ export function createHandler(deps: ApiDeps): (req: Request) => Promise<Response
       return {
         name: 'POST /sessions/:code/me/submit',
         run: async () => {
-          const code = parseCode(b);
           const hash = await participantHash(req);
-          const body = await readJson(req);
+          const body = await readJson(req, MAX_CARD_BODY_BYTES);
           const raw = Array.isArray(body.answers) ? body.answers : [];
           const answers = raw.map(normaliseAnswer);
           if (raw.length !== 4 || answers.some((answer) => answer === null)) throw new ApiError('INVALID_INPUT');
-          const result = unwrap(
-            await db.submit(code, hash, answers as [string, string, string, string], config.shareCounts),
+          const photo = parsePhoto(body.photo);
+          const result = await asParticipant(async () =>
+            unwrap(
+              await db.submit(
+                parseCode(b),
+                hash,
+                answers as [string, string, string, string],
+                config.shareCounts,
+                photo,
+              ),
+            ),
           );
           if (!result.alreadySubmitted) announce(result.snapshot);
           return { snapshot: result.snapshot, alreadySubmitted: result.alreadySubmitted === true };
+        },
+      };
+    }
+
+    if (segments.length === 4 && a === 'sessions' && c === 'me' && d === 'photos' && method === 'GET') {
+      return {
+        name: 'GET /sessions/:code/me/photos',
+        run: async () => {
+          const hash = await participantHash(req);
+          if (!config.photos) return { me: null, partners: [] };
+          const result = await asParticipant(async () => unwrap(await db.photos(parseCode(b), hash)));
+          return { me: result.me ?? null, partners: result.partners ?? [] };
         },
       };
     }
@@ -524,6 +627,7 @@ export function configFromEnv(env: (name: string) => string | undefined): ApiCon
       .map((origin) => origin.trim().replace(/\/+$/, ''))
       .filter(Boolean),
     shareCounts: (env('PISGA2035_SHARE_COUNTS') ?? 'true').toLowerCase() !== 'false',
+    photos: (env('PISGA2035_PHOTOS') ?? 'on').toLowerCase() !== 'off',
     maxParticipants: Number.isFinite(max) && max >= 1 ? Math.min(Math.floor(max), 900) : 300,
     adminTokenTtlMinutes: Number.isFinite(ttl) && ttl >= 5 ? Math.min(Math.floor(ttl), 24 * 60) : 480,
   };

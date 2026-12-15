@@ -165,7 +165,7 @@ test('sessions are isolated, unknown links are closed, and the API refuses the u
   expect((await request.post(`${API_URL}/admin/sessions/${second.id}/draw`, { data: { expectedRevision: 1 } })).status()).toBe(401);
 
   // an unknown or malformed link shows the closed screen, not an error
-  const stranger = await openParticipant(browser, 'ZZZZ9999');
+  const stranger = await openParticipant(browser, 'ZZ00'); // "0" is never part of a code
   await expect(stranger.page.getByRole('heading', { name: TEXT.closedTitle })).toBeVisible();
   await stranger.page.goto('/no/such/page');
   await expect(stranger.page.getByRole('heading', { name: TEXT.closedTitle })).toBeVisible();

@@ -1,0 +1,55 @@
+# Publishes the Edge Function "pisga-2035-api" to the Supabase project.
+#
+# It runs only when someone starts it by hand (Actions > Deploy Edge Function >
+# Run workflow) and types "deploy". It deploys this one function and nothing
+# else: no database change, no other function, no project setting.
+#
+# Repository secrets it needs (Settings > Secrets and variables > Actions):
+#   SUPABASE_ACCESS_TOKEN   a scoped access token with edge_functions_write
+#   SUPABASE_PROJECT_REF    the project reference id
+name: Deploy Edge Function
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "deploy" to publish pisga-2035-api to the Supabase project'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-function
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy pisga-2035-api
+    if: ${{ inputs.confirm == 'deploy' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+      SUPABASE_CLI_VERSION: 3.6.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - name: Check that the secrets are set
+        run: |
+          test -n "$SUPABASE_ACCESS_TOKEN" || { echo "::error::The secret SUPABASE_ACCESS_TOKEN is missing."; exit 1; }
+          echo "$SUPABASE_PROJECT_REF" | grep -Eq '^[a-z0-9]{20}$' || { echo "::error::The secret SUPABASE_PROJECT_REF is missing or is not a project reference id."; exit 1; }
+      - name: Deploy the function
+        run: >
+          npx --yes "supabase@$SUPABASE_CLI_VERSION" functions deploy pisga-2035-api
+          --remote="$SUPABASE_PROJECT_REF" --no-verify-jwt --use-api --yes
+      - name: Ask the deployed function whether it is ready
+        run: |
+          sleep 5
+          curl --silent --show-error --max-time 20 "https://$SUPABASE_PROJECT_REF.supabase.co/functions/v1/pisga-2035-api/health" | tee health.json
+          echo
+          grep -q '"status":"ok"' health.json || echo "::warning::The function is deployed but not ready yet. See the 'database' and 'configured' fields above and docs/DEPLOYMENT.md."

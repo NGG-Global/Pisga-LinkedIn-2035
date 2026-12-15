@@ -31,16 +31,19 @@ $$;
 -- No CASCADE on purpose: if another application ever created an object that
 -- depends on this schema, the drop fails and nothing is removed.
 drop function if exists pisga_2035.api_draw(uuid, bigint);
-drop function if exists pisga_2035.api_submit(text, text, text, text, text, text, boolean);
+drop function if exists pisga_2035.api_photos(text, text);
+drop function if exists pisga_2035.api_submit(text, text, text, text, text, text, boolean, text);
 drop function if exists pisga_2035.api_me(text, text, bigint, boolean);
 drop function if exists pisga_2035.api_join(text, text, text, boolean, integer);
 drop function if exists pisga_2035.api_public_session(text, bigint);
 drop function if exists pisga_2035.api_admin_session(uuid, bigint);
 drop function if exists pisga_2035.api_list_sessions();
 drop function if exists pisga_2035.api_create_session(text);
+drop function if exists pisga_2035.api_rate_check(text, integer, integer);
 drop function if exists pisga_2035.api_rate_limit(text, integer, integer);
 drop function if exists pisga_2035._admin_snapshot(pisga_2035.sessions);
 drop function if exists pisga_2035._me_snapshot(pisga_2035.sessions, pisga_2035.participants, boolean);
+drop function if exists pisga_2035._has_photo(uuid);
 drop function if exists pisga_2035._person(text, text, text, text[]);
 drop function if exists pisga_2035._duplicate_name_keys(uuid);
 drop function if exists pisga_2035._clean_answer(text);
@@ -51,6 +54,7 @@ drop table if exists pisga_2035.rate_limits;
 drop table if exists pisga_2035.group_members;
 drop table if exists pisga_2035.groups;
 drop table if exists pisga_2035.draws;
+drop table if exists pisga_2035.card_photos;
 drop table if exists pisga_2035.cards;
 drop table if exists pisga_2035.participants;
 drop table if exists pisga_2035.sessions;

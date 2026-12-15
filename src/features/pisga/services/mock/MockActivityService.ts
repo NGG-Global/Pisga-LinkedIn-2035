@@ -6,13 +6,14 @@
 import { ActivityError, type ActivityService, type ChannelStatus } from '../ActivityService';
 import { groupParticipants } from '../pairing';
 import { tokenStore } from '../storage';
-import { normaliseAnswers, normaliseName } from '../validation';
+import { isAcceptablePhoto, normaliseAnswers, normaliseName } from '../validation';
 import type {
   AdminSessionSummary,
   AdminSnapshot,
   Answers,
   MeSnapshot,
   PersonRef,
+  PhotoSet,
   PublicSession,
   SessionStatus,
 } from '../../types';
@@ -30,6 +31,7 @@ interface MockParticipant {
   joinedAt: string;
   submittedAt: string | null;
   answers: Answers | null;
+  photo?: string | null;
 }
 
 interface MockSession {
@@ -81,6 +83,8 @@ function person(p: MockParticipant, dups: Set<string>): PersonRef {
   return { name: p.name, shortCode: p.shortCode, showCode: dups.has(nameKey(p.name)) };
 }
 
+const withPhotoFlag = (p: MockParticipant, dups: Set<string>): PersonRef => ({ ...person(p, dups), hasPhoto: Boolean(p.photo) });
+
 function sessionRef(s: MockSession) {
   return { code: s.code, title: s.title, status: s.status, channelId: s.channelId, revision: s.revision };
 }
@@ -94,7 +98,7 @@ function meSnapshot(s: MockSession, p: MockParticipant): MeSnapshot {
   else state = group ? 'assigned' : 'unmatched';
   return {
     session: sessionRef(s),
-    me: { ...person(p, dups), state },
+    me: { ...withPhotoFlag(p, dups), state },
     card: p.answers && p.submittedAt ? { answers: p.answers, submittedAt: p.submittedAt } : null,
     counts:
       s.status === 'open'
@@ -102,7 +106,7 @@ function meSnapshot(s: MockSession, p: MockParticipant): MeSnapshot {
         : null,
     partners:
       state === 'assigned' && group
-        ? group.filter((id) => id !== p.id).map((id) => person(s.participants.find((x) => x.id === id)!, dups))
+        ? group.filter((id) => id !== p.id).map((id) => withPhotoFlag(s.participants.find((x) => x.id === id)!, dups))
         : null,
   };
 }
@@ -229,7 +233,7 @@ export class MockActivityService implements ActivityService {
     }, Math.min(this.latencyMs, 120));
   }
 
-  submitCard(code: string, rawAnswers: Answers): Promise<MeSnapshot> {
+  submitCard(code: string, rawAnswers: Answers, photo: string | null = null): Promise<MeSnapshot> {
     return this.call((db) => {
       const s = this.byCode(db, code);
       const token = tokenStore.get(code.toUpperCase());
@@ -239,11 +243,29 @@ export class MockActivityService implements ActivityService {
       if (s.status !== 'open') throw new ActivityError('SESSION_CLOSED');
       const answers = normaliseAnswers(rawAnswers);
       if (!answers) throw new ActivityError('INVALID_INPUT');
+      if (photo !== null && !isAcceptablePhoto(photo)) throw new ActivityError('INVALID_INPUT');
       participant.answers = answers;
+      participant.photo = photo;
       participant.submittedAt = new Date().toISOString();
       this.changed(db, s);
       return meSnapshot(s, participant);
     });
+  }
+
+  getPhotos(code: string): Promise<PhotoSet> {
+    return this.call((db) => {
+      const s = this.byCode(db, code);
+      const token = tokenStore.get(code.toUpperCase());
+      const participant = s.participants.find((p) => p.token === token);
+      if (!participant) throw new ActivityError('UNAUTHORIZED');
+      const group = s.status === 'drawn' ? (s.groups?.find((g) => g.includes(participant.id)) ?? null) : null;
+      const partners = (group ?? [])
+        .filter((id) => id !== participant.id)
+        .map((id) => s.participants.find((x) => x.id === id)!)
+        .filter((p) => p.photo)
+        .map((p) => ({ shortCode: p.shortCode, image: p.photo as string }));
+      return { me: participant.photo ?? null, partners };
+    }, Math.min(this.latencyMs, 120));
   }
 
   // --- facilitator -------------------------------------------------------
@@ -275,9 +297,11 @@ export class MockActivityService implements ActivityService {
       this.requireAdmin();
       const title = rawTitle.replace(/\s+/g, ' ').trim();
       if (!title || title.length > 80) throw new ActivityError('INVALID_INPUT');
+      let code = randomCode(4);
+      while (db.sessions.some((existing) => existing.code === code)) code = randomCode(4);
       const session: MockSession = {
         id: crypto.randomUUID(),
-        code: randomCode(8),
+        code,
         channelId: crypto.randomUUID(),
         title,
         status: 'open',

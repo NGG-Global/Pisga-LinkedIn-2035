@@ -18,7 +18,15 @@ interface Options {
   rampSeconds: number;
   fillSeconds: number;
   pollMs: number;
+  /** Size of the photo each participant attaches; 0 for none. */
+  photoKb: number;
   secret: string;
+}
+
+/** A JPEG-shaped data URL of the given size, as the browser's downscaling produces. */
+function fakePhoto(kb: number): string {
+  const bytes = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(kb * 1024)]);
+  return `data:image/jpeg;base64,${bytes.toString('base64')}`;
 }
 
 function parseOptions(): Options {
@@ -34,6 +42,7 @@ function parseOptions(): Options {
     rampSeconds: Number(args.get('ramp') ?? 15),
     fillSeconds: Number(args.get('fill') ?? 20),
     pollMs: Number(args.get('poll') ?? 4000),
+    photoKb: Number(args.get('photo-kb') ?? 0),
     secret: process.env.PISGA2035_ADMIN_SECRET ?? 'local-development-secret',
   };
   const host = new URL(options.api).hostname;
@@ -116,7 +125,8 @@ async function main() {
     while (!stopPolling || !results.has(headers['x-pisga-token'])) {
       if (!submitted && performance.now() >= submitAt) {
         const answers = [1, 2, 3, 4].map((n) => `תשובה ${n} של משתתף ${index + 1}. `.repeat(4));
-        const saved = await call('submit', `/sessions/${session.code}/me/submit`, { method: 'POST', headers, body: { answers } });
+        const body = options.photoKb > 0 ? { answers, photo: fakePhoto(options.photoKb) } : { answers };
+        const saved = await call('submit', `/sessions/${session.code}/me/submit`, { method: 'POST', headers, body });
         submitted = saved.status === 200;
       }
       const me = await call('poll me', `/sessions/${session.code}/me${revision === null ? '' : `?rev=${revision}`}`, { headers });
@@ -125,6 +135,8 @@ async function main() {
         revision = snapshot.session.revision;
         if (snapshot.session.status === 'drawn') {
           if (drawAt) seenAfter.push(performance.now() - drawAt);
+          // as the app does: one request for the partners' photos, after the result
+          if (options.photoKb > 0) await call('photos', `/sessions/${session.code}/me/photos`, { headers });
           results.set(headers['x-pisga-token'], snapshot);
           return;
         }

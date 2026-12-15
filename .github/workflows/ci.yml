@@ -1,0 +1,55 @@
+# Runs on every push and pull request. Everything here is local to the runner:
+# a throwaway PostgreSQL, no secrets, no connection to Supabase or Cloudflare.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Types, lint, unit and integration tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run test:unit
+      - name: Start the local test database
+        run: bash scripts/local-db.sh start
+      - run: npm run test:integration
+      - run: npm run build
+      - run: npm run check:bundle
+      - name: Validate the Cloudflare configuration
+        run: npx wrangler deploy --dry-run
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+
+  e2e:
+    name: End-to-end tests in a browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Start the local test database
+        run: bash scripts/local-db.sh start
+      - run: npm run test:e2e -- --trace off

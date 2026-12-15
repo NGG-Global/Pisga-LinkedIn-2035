@@ -10,16 +10,24 @@ const TRIO_LINK = 'M175 2V16Q175 24 167 24H96Q86 24 86 34V42M175 16Q175 24 183 2
 
 interface PartnerCardProps {
   partner: PersonRef;
+  photo?: string | null;
   trio: boolean;
   animation: string;
 }
 
 /** A partner: name, short code when names collide, and avatar. Never answers. */
-export function PartnerCard({ partner, trio, animation }: PartnerCardProps) {
+export function PartnerCard({ partner, photo, trio, animation }: PartnerCardProps) {
   return (
     <div className={`${animation} p-lift pz-partner ${trio ? 'pz-partner--trio' : ''}`.trim()}>
       <div className="p-sheen" aria-hidden="true" />
-      <Avatar name={partner.name} size={trio ? 72 : 108} variant="partner" className="pz-partner__avatar" />
+      <Avatar
+        name={partner.name}
+        size={trio ? 72 : 108}
+        variant="partner"
+        photo={photo}
+        photoAlt={fill(copy.photo.cardAlt, { name: partner.name })}
+        className="pz-partner__avatar"
+      />
       <div className="pz-partner__identity">
         <span className="pz-partner__name">
           <bdi>{partner.name}</bdi>
@@ -42,10 +50,12 @@ interface ResultScreenProps {
   me: PersonRef;
   photo: string | null;
   partners: PersonRef[];
+  /** Partner photos by short code, once they have arrived. */
+  partnerPhotos?: Record<string, string>;
   onShowCard(): void;
 }
 
-export function ResultScreen({ state, me, photo, partners, onShowCard }: ResultScreenProps) {
+export function ResultScreen({ state, me, photo, partners, partnerPhotos = {}, onShowCard }: ResultScreenProps) {
   if (state !== 'assigned' || partners.length === 0) {
     const solo = state !== 'excluded';
     return (
@@ -93,6 +103,7 @@ export function ResultScreen({ state, me, photo, partners, onShowCard }: ResultS
           <PartnerCard
             key={partner.shortCode}
             partner={partner}
+            photo={partner.hasPhoto ? (partnerPhotos[partner.shortCode] ?? null) : null}
             trio={trio}
             animation={trio ? (index === 0 ? 'p-from-r' : 'p-from-l') : 'p-from-b'}
           />

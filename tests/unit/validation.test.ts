@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   ANSWER_MAX,
   NAME_MAX,
+  PHOTO_MAX_CHARS,
   invalidAnswerIndexes,
+  isAcceptablePhoto,
   normaliseAnswers,
   normaliseName,
   personLabel,
@@ -32,6 +34,20 @@ describe('answer validation', () => {
     expect(normaliseAnswers([' a ', 'b\r\nc', 'd', 'e'])).toEqual(['a', 'b\nc', 'd', 'e']);
     expect(normaliseAnswers(['a', '', 'c', 'd'])).toBeNull();
     expect(normaliseAnswers(['a', 'b', 'c'])).toBeNull();
+  });
+});
+
+describe('photo validation', () => {
+  it('accepts a small JPEG data URL and nothing else', () => {
+    const body = 'A'.repeat(200);
+    expect(isAcceptablePhoto(`data:image/jpeg;base64,/9j/${body}`)).toBe(true);
+    expect(isAcceptablePhoto(`data:image/jpeg;base64,/9j/${body}==`)).toBe(true);
+    expect(isAcceptablePhoto(`data:image/png;base64,iVBORw0KGgo${body}`)).toBe(false);
+    expect(isAcceptablePhoto(`data:image/svg+xml;base64,${body}`)).toBe(false);
+    expect(isAcceptablePhoto(`data:image/jpeg;base64,iVBOR${body}`)).toBe(false);
+    expect(isAcceptablePhoto(`data:image/jpeg;base64,/9j/${body}"><script>`)).toBe(false);
+    expect(isAcceptablePhoto('data:image/jpeg;base64,/9j/AA')).toBe(false);
+    expect(isAcceptablePhoto(`data:image/jpeg;base64,/9j/${'A'.repeat(PHOTO_MAX_CHARS)}`)).toBe(false);
   });
 });
 

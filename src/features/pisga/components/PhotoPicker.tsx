@@ -1,13 +1,24 @@
 import { useState, type ChangeEvent } from 'react';
 import { copy, extraCopy } from '../content';
+import { isAcceptablePhoto, PHOTO_TARGET_CHARS } from '../services/validation';
 import { Avatar, initialOf } from './Avatar';
 import { CameraIcon, UploadIcon } from './icons';
 
 type Mode = 'letter' | 'upload' | 'camera';
 
+/** Longest side and JPEG quality, tried in order until the result is small enough. */
+const SHRINK_STEPS: Array<[number, number]> = [
+  [480, 0.85],
+  [480, 0.7],
+  [400, 0.7],
+  [320, 0.7],
+  [320, 0.55],
+];
+
 /**
- * Downscales on the device before anything else: longest side 480 px, JPEG
- * quality .85. Re-encoding through a canvas also drops EXIF metadata.
+ * Downscales on the device before anything else. Re-encoding through a canvas
+ * also drops EXIF metadata (location, device). The result is a JPEG of at most
+ * about 80 KB, or null when the file cannot be read as an image.
  */
 export function shrinkImage(file: File): Promise<string | null> {
   return new Promise((resolve) => {
@@ -17,14 +28,22 @@ export function shrinkImage(file: File): Promise<string | null> {
       const image = new Image();
       image.onerror = () => resolve(null);
       image.onload = () => {
-        const scale = Math.min(1, 480 / Math.max(image.width, image.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(image.width * scale);
-        canvas.height = Math.round(image.height * scale);
-        const context = canvas.getContext('2d');
-        if (!context) return resolve(null);
-        context.drawImage(image, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', 0.85));
+        if (!image.width || !image.height) return resolve(null);
+        for (const [side, quality] of SHRINK_STEPS) {
+          const scale = Math.min(1, side / Math.max(image.width, image.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(image.width * scale));
+          canvas.height = Math.max(1, Math.round(image.height * scale));
+          const context = canvas.getContext('2d');
+          if (!context) return resolve(null);
+          // JPEG has no transparency: paint a neutral background first.
+          context.fillStyle = '#0B1840';
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          context.drawImage(image, 0, 0, canvas.width, canvas.height);
+          const url = canvas.toDataURL('image/jpeg', quality);
+          if (url.length <= PHOTO_TARGET_CHARS && isAcceptablePhoto(url)) return resolve(url);
+        }
+        resolve(null);
       };
       image.src = String(reader.result);
     };

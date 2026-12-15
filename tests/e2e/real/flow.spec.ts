@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { PNG } from 'pngjs';
 import {
   ADMIN_SECRET,
   TEXT,
@@ -122,6 +123,95 @@ test('pair: join, fill, refresh, submit, wait, draw, meet', async ({ browser }) 
   await expect(tooLate.page.getByRole('heading', { name: TEXT.closedTitle })).toBeVisible();
 
   await closeAll(dana, yoav, late, tooLate, admin);
+});
+
+test('profile photo: chosen on the phone, saved with the card, shown to the partner after the draw only', async ({ browser }) => {
+  const admin = await openAdmin(browser);
+  const { code } = await createSession(admin);
+  const adminTraffic: string[] = [];
+  admin.on('response', (response) => {
+    if (response.url().includes('/pisga-2035-api/')) response.text().then((body) => adminTraffic.push(body), () => {});
+  });
+
+  // a large picture, as a phone camera would hand over
+  const picture = new PNG({ width: 1600, height: 1200 });
+  for (let y = 0; y < picture.height; y += 1) {
+    for (let x = 0; x < picture.width; x += 1) {
+      const i = (y * picture.width + x) * 4;
+      picture.data[i] = (x * 7 + y * 3) % 256;
+      picture.data[i + 1] = (x * 2 + y * 11) % 256;
+      picture.data[i + 2] = (x * y) % 256;
+      picture.data[i + 3] = 255;
+    }
+  }
+  const file = { name: 'me.png', mimeType: 'image/png', buffer: PNG.sync.write(picture) };
+
+  const dana = await openParticipant(browser, code);
+  await join(dana, 'דנה');
+  await expect(dana.page.getByRole('heading', { name: 'תמונה לכרטיס' })).toBeVisible();
+  await expect(dana.page.getByText('כרגע מוצגת האות הראשונה של השם.')).toBeVisible();
+
+  // something that is not a picture is refused on the device
+  await dana.page.locator('.pz-photo input[type="file"]').first().setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  await expect(dana.page.getByText('לא הצלחנו לטעון את הקובץ. נסו תמונה אחרת.')).toBeVisible();
+
+  await dana.page.locator('.pz-photo input[type="file"]').first().setInputFiles(file);
+  await expect(dana.page.getByText('התמונה נוספה לכרטיס.')).toBeVisible();
+  const preview = dana.page.locator('.pz-photo__preview img');
+  await expect(preview).toHaveAttribute('src', /^data:image\/jpeg;base64,\/9j\//);
+  const chosen = (await preview.getAttribute('src')) as string;
+  expect(chosen.length).toBeLessThan(110_000); // downscaled on the device
+
+  // back to the letter, then the photo again: both work until the card is saved
+  await dana.page.getByRole('button', { name: 'להשאיר אות' }).click();
+  await expect(dana.page.locator('.pz-photo__preview img')).toHaveCount(0);
+  await dana.page.locator('.pz-photo input[type="file"]').first().setInputFiles(file);
+  await expect(dana.page.locator('.pz-photo__preview img')).toHaveCount(1);
+  const photo = (await dana.page.locator('.pz-photo__preview img').getAttribute('src')) as string;
+
+  await dana.page.reload(); // the choice survives a refresh, like the draft
+  await expect(dana.page.locator('.pz-photo__preview img')).toHaveAttribute('src', photo);
+  await fillCard(dana, answersFor('DANA'));
+  await submitCard(dana);
+
+  const yoav = await ready(browser, code, 'יואב', 'YOAV'); // keeps the letter
+  const late = await openParticipant(browser, code);
+  await join(late, 'מאחר');
+
+  // before the draw nobody else has the picture
+  expect(yoav.received.join('\n')).not.toContain('data:image');
+
+  await runDraw(admin, 2);
+  await reachResult(yoav.page);
+  const partnerPhoto = yoav.page.locator('.pz-partner__avatar img');
+  await expect(partnerPhoto).toHaveAttribute('src', photo);
+  await expect(partnerPhoto).toHaveAttribute('alt', 'תמונת הפרופיל של דנה');
+  expect(await partnerPhoto.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+  await yoav.page.reload(); // still there after a refresh
+  await expect(yoav.page.locator('.pz-partner__avatar img')).toHaveAttribute('src', photo);
+
+  // the one without a photo keeps the letter; the owner sees their own photo on their card
+  await reachResult(dana.page);
+  await expect(dana.page.locator('.pz-partner__name')).toHaveText(['יואב']);
+  await expect(dana.page.locator('.pz-partner__avatar img')).toHaveCount(0);
+  await dana.page.getByRole('button', { name: TEXT.showCard }).click();
+  await expect(dana.page.locator('.pz-mycard .pz-avatar img')).toHaveAttribute('src', photo);
+
+  // a device that lost its local copy gets the participant's own photo back from the server
+  await dana.page.evaluate((key) => localStorage.removeItem(key), `pisga2035:photo:${code}`);
+  await dana.page.reload();
+  await expect(dana.page.locator('.pz-mycard .pz-avatar img')).toHaveAttribute('src', photo);
+
+  // nobody outside the pair ever received it: not the facilitator, not the one left out
+  await expect(late.page.getByText(TEXT.missed)).toBeVisible();
+  expect(late.received.join('\n')).not.toContain('data:image');
+  await admin.reload();
+  await expect(admin.getByRole('heading', { name: TEXT.groupsTitle })).toBeVisible();
+  expect(adminTraffic.join('\n')).not.toContain('data:image');
+  expect(adminTraffic.length).toBeGreaterThan(0);
+  await expect(admin.locator('img[src^="data:image/jpeg"]')).toHaveCount(0);
+
+  await closeAll(dana, yoav, late, admin);
 });
 
 test('trio: three cards make one group of three, with duplicate names told apart', async ({ browser }) => {

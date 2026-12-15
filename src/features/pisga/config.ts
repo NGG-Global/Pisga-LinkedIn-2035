@@ -20,8 +20,8 @@ export const config = {
   livePollMs: Math.max(5000, Number(env.VITE_LIVE_POLL_INTERVAL_MS) || 20000),
   ploniFontBaseUrl: (env.VITE_PLONI_FONT_BASE_URL ?? '').trim().replace(/\/+$/, ''),
   features: {
-    /** Decision D1 (open): optional profile photo. Off until the product owner decides. */
-    photo: (env.VITE_FEATURE_PHOTO ?? '').trim().toLowerCase() === 'true',
+    /** Decision D1 (approved): optional profile photo. `VITE_FEATURE_PHOTO=false` hides the picker. */
+    photo: (env.VITE_FEATURE_PHOTO ?? '').trim().toLowerCase() !== 'false',
   },
 } as const;
 

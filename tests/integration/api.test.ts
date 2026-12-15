@@ -1,6 +1,7 @@
 // Integration tests: the real API handler against a real (local) PostgreSQL
 // database with the real migration applied, connected as the restricted role.
 
+import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { ADMIN_SECRET, ORIGIN, createHarness, newToken, type Harness } from './harness.ts';
 
@@ -12,6 +13,10 @@ beforeAll(() => {
 afterAll(async () => {
   await h.close();
 });
+
+/** A data URL shaped like the browser's downscaled JPEG (the server checks the shape, not the picture). */
+const jpeg = (bytes = 600) =>
+  'data:image/jpeg;base64,' + Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(bytes)]).toString('base64');
 
 const names = (n: number) => Array.from({ length: n }, (_, i) => `משתתף ${i + 1}`);
 
@@ -51,7 +56,8 @@ describe('migration footprint on a shared project', () => {
     await expect(h.sql`select * from pisga_2035.cards`).rejects.toThrow(/permission denied/);
     await expect(h.sql`select * from pisga_2035.participants`).rejects.toThrow(/permission denied/);
     await expect(h.sql`delete from pisga_2035.sessions`).rejects.toThrow(/permission denied/);
-    await expect(h.sql`select pisga_2035._random_code(8)`).rejects.toThrow(/permission denied/);
+    await expect(h.sql`select * from pisga_2035.card_photos`).rejects.toThrow(/permission denied/);
+    await expect(h.sql`select pisga_2035._random_code(4)`).rejects.toThrow(/permission denied/);
     await expect(h.sql`create table pisga_2035.sneaky (id int)`).rejects.toThrow(/permission denied/);
     await expect(h.sql`select * from public.other_app_table`).rejects.toThrow(/permission denied/);
   });
@@ -126,10 +132,11 @@ describe('facilitator authorisation', () => {
     const broken = createHarness({ adminSecret: 'short' });
     try {
       const health = await broken.call('GET', '/health');
-      expect(health.body).toMatchObject({ ok: true, configured: false });
+      expect(health.body).toMatchObject({ ok: true, status: 'not_ready', configured: false, database: 'ok' });
+      expect((await h.call('GET', '/health')).body).toMatchObject({ ok: true, status: 'ok', configured: true, database: 'ok' });
       const login = await broken.call('POST', '/admin/login', { body: { secret: 'short' } });
       expect(login.status).toBe(500);
-      const join = await broken.call('POST', '/sessions/ABCDEFGH/join', { token: newToken(), body: { name: 'x' } });
+      const join = await broken.call('POST', '/sessions/ABCD/join', { token: newToken(), body: { name: 'x' } });
       expect(join.status).toBe(500);
     } finally {
       await broken.close();
@@ -181,12 +188,56 @@ describe('join', () => {
 
   it('reports unknown and malformed codes the same way, and accepts lower case', async () => {
     const session = await h.createSession();
+    expect(session.code).toMatch(/^[A-HJ-NP-Z2-9]{4}$/);
     expect((await h.call('GET', '/sessions/ZZZZZZZZ/public')).status).toBe(404);
+    expect((await h.call('GET', '/sessions/ZZ/public')).status).toBe(404);
     expect((await h.call('GET', "/sessions/x'--/public")).status).toBe(404);
     const lower = await h.call('GET', `/sessions/${session.code.toLowerCase()}/public`);
     expect(lower.status).toBe(200);
     expect(lower.body.session).toMatchObject({ code: session.code, status: 'open', readyCount: 0 });
     expect(Object.keys(lower.body.session).sort()).toEqual(['channelId', 'code', 'readyCount', 'revision', 'status', 'title']);
+  });
+
+  it('slows down guessing of the four-character code and never confirms a guess to a blocked address', async () => {
+    const session = await h.createSession();
+    const ip = '203.0.113.50';
+    const wrong = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].flatMap((x) => ['2', '3', '4', '5', '6'].map((y) => `${x}${y}`));
+    const statuses: number[] = [];
+    for (const pair of wrong) {
+      // "1" and "0" are not in the alphabet, so these codes can never exist
+      statuses.push((await h.call('GET', `/sessions/${pair}1${pair[0]}/public`, { ip })).status);
+    }
+    expect(statuses).toEqual(Array(40).fill(404));
+    // The allowance is used up: the address is turned away, for a real code too.
+    expect((await h.call('GET', '/sessions/QQ1Q/public', { ip })).status).toBe(429);
+    expect((await h.call('GET', `/sessions/${session.code}/public`, { ip })).status).toBe(429);
+    expect((await h.call('POST', `/sessions/${session.code}/join`, { ip, token: newToken(), body: { name: 'נחשן' } })).status).toBe(429);
+    // Everyone else carries on, and a few typos do not lock a room out.
+    expect((await h.call('GET', `/sessions/${session.code}/public`)).status).toBe(200);
+    const room = '203.0.113.51';
+    for (let i = 0; i < 5; i += 1) await h.call('GET', '/sessions/Q1Q1/public', { ip: room });
+    expect((await h.call('GET', `/sessions/${session.code}/public`, { ip: room })).status).toBe(200);
+  });
+
+  it('does not tell a token holder whether a session code exists', async () => {
+    const session = await h.createSession();
+    const token = newToken();
+    const known = await h.call('GET', `/sessions/${session.code}/me`, { token });
+    const unknown = await h.call('GET', '/sessions/Q1Q1/me', { token });
+    expect(known.status).toBe(401);
+    expect(unknown.status).toBe(401);
+    expect(unknown.body.error).toEqual(known.body.error);
+    const photos = await h.call('GET', '/sessions/Q1Q1/me/photos', { token });
+    expect(photos.status).toBe(401);
+    const submit = await h.call('POST', '/sessions/Q1Q1/me/submit', { token, body: { answers: h.answers('x') } });
+    expect(submit.status).toBe(401);
+  });
+
+  it('issues distinct four-character codes', async () => {
+    const codes = new Set<string>();
+    for (let i = 0; i < 40; i += 1) codes.add((await h.createSession(`סשן ${i}`)).code);
+    expect(codes.size).toBe(40);
+    for (const code of codes) expect(code).toMatch(/^[A-HJ-NP-Z2-9]{4}$/);
   });
 
   it('rate-limits joins and public lookups per address', async () => {
@@ -306,7 +357,7 @@ describe('privacy', () => {
     expect(afterDraw.body.snapshot.me.state).toBe('assigned');
     expect(afterDraw.body.snapshot.partners).toHaveLength(2);
     for (const partner of afterDraw.body.snapshot.partners) {
-      expect(Object.keys(partner).sort()).toEqual(['name', 'shortCode', 'showCode']);
+      expect(Object.keys(partner).sort()).toEqual(['hasPhoto', 'name', 'shortCode', 'showCode']);
     }
     expect(JSON.stringify(afterDraw.body)).not.toMatch(/SECRET-[BC]/);
     expect(afterDraw.body.snapshot.counts).toBeNull();
@@ -361,6 +412,119 @@ describe('privacy', () => {
       expect(result.body.requestId).toMatch(/^[0-9a-f-]{36}$/);
     } finally {
       await failing.admin.end({ timeout: 1 });
+    }
+  });
+});
+
+describe('profile photo (decision D1)', () => {
+  it('is saved with the card, shown to its owner at once and to the partners only after the draw', async () => {
+    const session = await h.createSession();
+    const [a, b, c, d] = await h.joinMany(session.code, ['אורית', 'יואב', 'מיכל', 'דנה']);
+    const photoA = jpeg();
+    const photoB = jpeg();
+    const saved = await h.submit(session.code, a.token, 'A', photoA);
+    expect(saved.status).toBe(200);
+    expect(saved.body.snapshot.me.hasPhoto).toBe(true);
+    await h.submit(session.code, b.token, 'B', photoB);
+    await h.submit(session.code, c.token, 'C');
+    await h.submit(session.code, d.token, 'D', jpeg());
+
+    // before the draw: the own photo only
+    const own = await h.call('GET', `/sessions/${session.code}/me/photos`, { token: a.token });
+    expect(own.body).toMatchObject({ ok: true, me: photoA, partners: [] });
+    expect((await h.call('GET', `/sessions/${session.code}/me/photos`, { token: c.token })).body).toMatchObject({ me: null, partners: [] });
+    expect((await h.call('GET', `/sessions/${session.code}/me/photos`, { token: newToken() })).status).toBe(401);
+    expect((await h.call('GET', `/sessions/${session.code}/me/photos`)).status).toBe(401);
+
+    // pictures never travel in the polled snapshot, nor to the facilitator or the plenary screen
+    const me = await h.call('GET', `/sessions/${session.code}/me`, { token: a.token });
+    expect(JSON.stringify(me.body)).not.toContain('data:image');
+    expect(JSON.stringify(await h.adminSnapshot(session.id))).not.toMatch(/data:image|hasPhoto/);
+    expect(JSON.stringify((await h.call('GET', `/sessions/${session.code}/public`)).body)).not.toMatch(/data:image|hasPhoto/);
+
+    const drawn = await h.draw(session.id);
+    expect(JSON.stringify(drawn.body)).not.toContain('data:image');
+
+    // after the draw: each participant gets the photos of their own group, and of nobody else
+    const images: Record<string, string | null> = { [a.token]: photoA, [b.token]: photoB, [c.token]: null };
+    for (const person of [a, b, c, d]) {
+      const snapshot = (await h.call('GET', `/sessions/${session.code}/me`, { token: person.token })).body.snapshot;
+      const photos = (await h.call('GET', `/sessions/${session.code}/me/photos`, { token: person.token })).body;
+      const partnersWithPhoto = snapshot.partners.filter((p: { hasPhoto: boolean }) => p.hasPhoto);
+      expect(photos.partners.map((p: { shortCode: string }) => p.shortCode).sort()).toEqual(
+        partnersWithPhoto.map((p: { shortCode: string }) => p.shortCode).sort(),
+      );
+      expect(snapshot.partners).toHaveLength(1);
+      for (const entry of photos.partners) expect(Object.keys(entry).sort()).toEqual(['image', 'shortCode']);
+      if (person.token in images) expect(photos.me).toBe(images[person.token]);
+    }
+    // a and b see each other's photo only if they were drawn together
+    const aPhotos = (await h.call('GET', `/sessions/${session.code}/me/photos`, { token: a.token })).body;
+    const aSnapshot = (await h.call('GET', `/sessions/${session.code}/me`, { token: a.token })).body.snapshot;
+    const pairedWithB = aSnapshot.partners[0].name === 'יואב';
+    expect(aPhotos.partners.some((p: { image: string }) => p.image === photoB)).toBe(pairedWithB);
+
+    await expect(h.admin`update pisga_2035.card_photos set image = image where session_id = ${session.id}`).rejects.toThrow(/immutable/);
+  });
+
+  it('does not show photos to a participant who was left out of the draw', async () => {
+    const session = await h.createSession();
+    const [a, b, late] = await h.joinMany(session.code, ['אורית', 'יואב', 'מאחר']);
+    await h.submit(session.code, a.token, 'A', jpeg());
+    await h.submit(session.code, b.token, 'B', jpeg());
+    await h.draw(session.id);
+    const outsider = await h.call('GET', `/sessions/${session.code}/me/photos`, { token: late.token });
+    expect(outsider.body).toMatchObject({ me: null, partners: [] });
+  });
+
+  it('accepts only a small JPEG, and saves nothing when the photo is refused', async () => {
+    const session = await h.createSession();
+    const [p] = await h.joinMany(session.code, ['דנה']);
+    const tail = randomBytes(300).toString('base64');
+    const bad = [
+      'data:image/png;base64,iVBORw0KGgo' + tail,
+      'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPg' + tail,
+      'data:image/jpeg;base64,iVBORw0KGgo' + tail, // says JPEG, is not
+      'data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg' + tail,
+      'https://example.org/photo.jpg',
+      'data:image/jpeg;base64,/9j/' + 'A'.repeat(50) + '"><script>',
+      jpeg(110_000), // over the limit
+      42,
+      { url: 'x' },
+    ];
+    for (const photo of bad) {
+      const result = await h.call('POST', `/sessions/${session.code}/me/submit`, { token: p.token, body: { answers: h.answers('x'), photo } });
+      expect(result.status, JSON.stringify(photo).slice(0, 40)).toBe(400);
+    }
+    const oversized = await h.call('POST', `/sessions/${session.code}/me/submit`, {
+      token: p.token,
+      rawBody: JSON.stringify({ answers: h.answers('x'), filler: 'x'.repeat(250_000) }),
+    });
+    expect(oversized.status).toBe(400);
+    expect((await h.call('GET', `/sessions/${session.code}/me`, { token: p.token })).body.snapshot.me.state).toBe('joined');
+    expect((await h.admin`select count(*)::int as n from pisga_2035.card_photos where session_id = ${session.id}`)[0].n).toBe(0);
+
+    // the largest photo the browser produces is accepted, and a retry cannot replace it
+    const largest = jpeg(80_000);
+    const ok = await h.submit(session.code, p.token, 'x', largest);
+    expect(ok.status).toBe(200);
+    const again = await h.submit(session.code, p.token, 'y', jpeg());
+    expect(again.body.alreadySubmitted).toBe(true);
+    expect((await h.call('GET', `/sessions/${session.code}/me/photos`, { token: p.token })).body.me).toBe(largest);
+  });
+
+  it('can be switched off on the server', async () => {
+    const off = createHarness({ photos: false });
+    try {
+      const session = await off.createSession();
+      const [p] = await off.joinMany(session.code, ['דנה']);
+      const saved = await off.submit(session.code, p.token, 'x', jpeg());
+      expect(saved.status).toBe(200);
+      expect(saved.body.snapshot.me.hasPhoto).toBe(false);
+      expect((await off.call('GET', `/sessions/${session.code}/me/photos`, { token: p.token })).body).toMatchObject({ me: null, partners: [] });
+      expect((await off.admin`select count(*)::int as n from pisga_2035.card_photos where session_id = ${session.id}`)[0].n).toBe(0);
+    } finally {
+      await off.close();
     }
   });
 });
@@ -618,7 +782,7 @@ describe('HTTP surface', () => {
     expect(allowed.headers.get('cache-control')).toBe('no-store');
     const denied = await h.call('GET', '/health', { origin: 'https://evil.example' });
     expect(denied.headers.get('access-control-allow-origin')).toBeNull();
-    const preflight = await h.call('OPTIONS', '/sessions/ABCDEFGH/join', { origin: ORIGIN });
+    const preflight = await h.call('OPTIONS', '/sessions/ABCD/join', { origin: ORIGIN });
     expect(preflight.status).toBe(204);
     expect(preflight.headers.get('access-control-allow-headers')).toContain('x-pisga-token');
   });

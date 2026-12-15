@@ -53,7 +53,7 @@ describe('MockActivityService', () => {
 
     const me = await service.getMe(code);
     expect(me.me.state).toBe('assigned');
-    expect(me.partners).toEqual([{ name: 'יואב', shortCode: expect.any(String), showCode: false }]);
+    expect(me.partners).toEqual([{ name: 'יואב', shortCode: expect.any(String), showCode: false, hasPhoto: false }]);
     // a partner is a name only: no answers travel with it
     expect(JSON.stringify(me.partners)).not.toContain('תשובת הדגמה');
     expect(me.counts).toBeNull();
@@ -62,6 +62,22 @@ describe('MockActivityService', () => {
     const repeat = await service.draw(created.session.id, drawn.session.revision);
     expect(repeat.draw?.groups).toEqual(drawn.draw?.groups);
     expect((await service.getPublicSession(code)).status).toBe('drawn');
+  });
+
+  it('issues a four-character code and keeps the photo with the card', async () => {
+    const service = new MockActivityService(0);
+    const created = await openSession(service);
+    const code = created.session.code;
+    expect(code).toMatch(/^[A-HJ-NP-Z2-9]{4}$/);
+    await service.join(code, 'דנה');
+
+    const photo = `data:image/jpeg;base64,/9j/${'A'.repeat(200)}`;
+    expect(await codeOf(service.submitCard(code, ANSWERS, 'data:image/png;base64,iVBORw0KGgo' + 'A'.repeat(200)))).toBe('INVALID_INPUT');
+    const saved = await service.submitCard(code, ANSWERS, photo);
+    expect(saved.me.hasPhoto).toBe(true);
+    expect(await service.getPhotos(code)).toEqual({ me: photo, partners: [] });
+    // the facilitator never receives it
+    expect(JSON.stringify(await service.getAdminSession(created.session.id))).not.toContain('data:image');
   });
 
   it('never gives the facilitator any answers', async () => {

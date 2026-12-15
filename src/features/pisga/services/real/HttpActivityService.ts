@@ -11,6 +11,7 @@ import type {
   Answers,
   ErrorCode,
   MeSnapshot,
+  PhotoSet,
   PublicSession,
 } from '../../types';
 
@@ -201,16 +202,27 @@ export class HttpActivityService implements ActivityService {
     );
   }
 
-  async submitCard(rawCode: string, answers: Answers): Promise<MeSnapshot> {
+  async submitCard(rawCode: string, answers: Answers, photo: string | null = null): Promise<MeSnapshot> {
     const code = rawCode.toUpperCase();
     const envelope = await this.request(`/sessions/${encodeURIComponent(code)}/me/submit`, {
       method: 'POST',
-      body: { answers },
+      body: photo ? { answers, photo } : { answers },
       auth: this.participantAuth(code),
     });
     const snapshot = envelope.snapshot as MeSnapshot;
     this.remember(`me:${code}`, snapshot.session.revision, snapshot);
     return snapshot;
+  }
+
+  async getPhotos(rawCode: string): Promise<PhotoSet> {
+    const code = rawCode.toUpperCase();
+    const envelope = await this.request(`/sessions/${encodeURIComponent(code)}/me/photos`, {
+      auth: this.participantAuth(code),
+    });
+    return {
+      me: typeof envelope.me === 'string' ? envelope.me : null,
+      partners: Array.isArray(envelope.partners) ? (envelope.partners as PhotoSet['partners']) : [],
+    };
   }
 
   // --- facilitator -------------------------------------------------------

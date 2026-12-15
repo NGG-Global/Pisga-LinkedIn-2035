@@ -51,6 +51,7 @@ export function createHarness(overrides: Partial<ApiConfig> = {}) {
       shareCounts: true,
       maxParticipants: 300,
       adminTokenTtlMinutes: 60,
+      photos: true,
       ...overrides,
     },
     notify: (channelId, revision, urgent) => notifications.push({ channelId, revision, urgent }),
@@ -103,8 +104,11 @@ export function createHarness(overrides: Partial<ApiConfig> = {}) {
 
   const answers = (seed: string) => [`${seed} 1`, `${seed} 2`, `${seed} 3`, `${seed} 4`];
 
-  async function submit(code: string, token: string, seed: string = randomUUID()) {
-    return call('POST', `/sessions/${code}/me/submit`, { token, body: { answers: answers(seed) } });
+  async function submit(code: string, token: string, seed: string = randomUUID(), photo?: string) {
+    return call('POST', `/sessions/${code}/me/submit`, {
+      token,
+      body: photo === undefined ? { answers: answers(seed) } : { answers: answers(seed), photo },
+    });
   }
 
   async function adminSnapshot(sessionId: string) {

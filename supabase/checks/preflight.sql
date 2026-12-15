@@ -1,6 +1,8 @@
 -- =====================================================================
 -- LinkedIn 2035 | Pisga — read-only checks for the shared project.
--- Nothing here changes anything. Run each block in the SQL editor.
+-- Nothing here changes anything.
+-- The SQL editor shows the result of the last statement only, so run the
+-- blocks one at a time: select a block with the mouse, then press Run.
 -- =====================================================================
 
 -- 1. Collision check. BEFORE the migration both queries must return 0 rows.
@@ -61,6 +63,7 @@ select r.rolname,
 select (select count(*) from pisga_2035.sessions)     as sessions,
        (select count(*) from pisga_2035.participants) as participants,
        (select count(*) from pisga_2035.cards)        as cards,
+       (select count(*) from pisga_2035.card_photos)  as photos,
        pg_size_pretty(sum(pg_total_relation_size(c.oid))) as total_size
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
  where n.nspname = 'pisga_2035' and c.relkind = 'r';

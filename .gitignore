@@ -15,3 +15,6 @@ public/fonts/*
 !public/fonts/README.md
 
 dist-e2e
+
+# Cloudflare local state
+.wrangler

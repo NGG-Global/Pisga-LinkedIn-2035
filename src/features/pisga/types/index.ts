@@ -13,6 +13,17 @@ export interface PersonRef {
   name: string;
   shortCode: string;
   showCode: boolean;
+  /** Set on the participant and on their partners: a photo was saved with the card. */
+  hasPhoto?: boolean;
+}
+
+/**
+ * The photos one participant may see: their own, and after the draw those of
+ * their partners (matched to `PersonRef.shortCode`). Small JPEG data URLs.
+ */
+export interface PhotoSet {
+  me: string | null;
+  partners: Array<{ shortCode: string; image: string }>;
 }
 
 export interface SessionRef {

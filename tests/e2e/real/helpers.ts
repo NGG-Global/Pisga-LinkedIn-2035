@@ -55,7 +55,7 @@ export async function createSession(admin: Page, title?: string): Promise<{ code
   // the dashboard of the NEW session, not the one that was on screen before
   await expect(admin.locator(`.pz-dash[data-session-id="${id}"]`)).toBeVisible();
   const code = (await admin.getByTestId('join-code').innerText()).trim();
-  expect(code).toMatch(/^[A-HJ-NP-Z2-9]{8}$/);
+  expect(code).toMatch(/^[A-HJ-NP-Z2-9]{4}$/);
   return { code, id };
 }
 

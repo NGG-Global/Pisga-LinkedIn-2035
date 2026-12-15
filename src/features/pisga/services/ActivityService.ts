@@ -4,6 +4,7 @@ import type {
   Answers,
   ErrorCode,
   MeSnapshot,
+  PhotoSet,
   PublicSession,
 } from '../types';
 
@@ -45,8 +46,13 @@ export interface ActivityService {
   /** Joins, or resumes the same participant when this browser joined before. */
   join(code: string, name: string): Promise<MeSnapshot>;
   getMe(code: string): Promise<MeSnapshot>;
-  /** Saves the card once. A retry returns the stored card. */
-  submitCard(code: string, answers: Answers): Promise<MeSnapshot>;
+  /**
+   * Saves the card once, with the optional photo. A retry returns the stored card.
+   * The photo is locked with the card and is shown to the partners after the draw.
+   */
+  submitCard(code: string, answers: Answers, photo?: string | null): Promise<MeSnapshot>;
+  /** Own photo, and after the draw the partners' photos. Never anyone else's. */
+  getPhotos(code: string): Promise<PhotoSet>;
 
   // --- facilitator -------------------------------------------------------
   isAdmin(): boolean;

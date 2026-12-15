@@ -11,3 +11,7 @@ To use Ploni in a deployment whose font licence covers web embedding:
 
 Without these two steps the app uses the open-source Assistant font, which is
 bundled with the build.
+
+The hosted site is built from the repository, so these two steps work only for
+a local build. To ship Ploni from the hosted build, the repository has to be
+private and the files committed (remove the rule in `.gitignore`).

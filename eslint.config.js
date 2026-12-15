@@ -4,7 +4,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist', 'dist-e2e', 'node_modules', 'playwright-report', 'test-results', 'supabase/functions/pisga-2035-api/index.ts'] },
+  { ignores: ['dist', 'dist-e2e', '.wrangler', 'node_modules', 'playwright-report', 'test-results', 'supabase/functions/pisga-2035-api/index.ts'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

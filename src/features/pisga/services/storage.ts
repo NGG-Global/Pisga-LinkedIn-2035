@@ -74,7 +74,7 @@ export const revealStore = {
   },
 };
 
-/** Optional profile photo (feature flag, decision D1). Kept on this device only. */
+/** The participant's own photo (decision D1): a local copy, so it shows at once and survives a refresh. */
 export const photoStore = {
   get(code: string): string | null {
     return read(`photo:${code}`);

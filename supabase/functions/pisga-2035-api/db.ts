@@ -25,6 +25,10 @@ export function createActivityDb(client: SqlClient): ActivityDb {
       const rows = await sql`select pisga_2035.api_rate_limit(${bucket}::text, ${limit}::integer, ${windowSeconds}::integer) as r`;
       return rows[0]?.r === true;
     },
+    async rateCheck(bucket, limit, windowSeconds) {
+      const rows = await sql`select pisga_2035.api_rate_check(${bucket}::text, ${limit}::integer, ${windowSeconds}::integer) as r`;
+      return rows[0]?.r === true;
+    },
     async createSession(title) {
       return first(await sql`select pisga_2035.api_create_session(${title}::text) as r`);
     },
@@ -47,10 +51,13 @@ export function createActivityDb(client: SqlClient): ActivityDb {
         await sql`select pisga_2035.api_me(${code}::text, ${tokenHash}::text, ${knownRevision}::bigint, ${shareCounts}::boolean) as r`,
       );
     },
-    async submit(code, tokenHash, answers, shareCounts) {
+    async submit(code, tokenHash, answers, shareCounts, photo) {
       return first(
-        await sql`select pisga_2035.api_submit(${code}::text, ${tokenHash}::text, ${answers[0]}::text, ${answers[1]}::text, ${answers[2]}::text, ${answers[3]}::text, ${shareCounts}::boolean) as r`,
+        await sql`select pisga_2035.api_submit(${code}::text, ${tokenHash}::text, ${answers[0]}::text, ${answers[1]}::text, ${answers[2]}::text, ${answers[3]}::text, ${shareCounts}::boolean, ${photo}::text) as r`,
       );
+    },
+    async photos(code, tokenHash) {
+      return first(await sql`select pisga_2035.api_photos(${code}::text, ${tokenHash}::text) as r`);
     },
     async draw(sessionId, expectedRevision) {
       return first(await sql`select pisga_2035.api_draw(${sessionId}::uuid, ${expectedRevision}::bigint) as r`);

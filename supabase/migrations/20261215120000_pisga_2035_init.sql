@@ -48,7 +48,7 @@ alter role pisga_2035_api set idle_in_transaction_session_timeout = '15s';
 -- ---------------------------------------------------------------------
 create table pisga_2035.sessions (
   id          uuid primary key default gen_random_uuid(),
-  join_code   text not null unique check (join_code ~ '^[A-HJ-NP-Z2-9]{6,12}$'),
+  join_code   text not null unique check (join_code ~ '^[A-HJ-NP-Z2-9]{4}$'),
   channel_id  uuid not null unique default gen_random_uuid(),
   title       text not null check (char_length(title) between 1 and 80),
   status      text not null default 'open' check (status in ('open', 'drawn')),
@@ -96,6 +96,25 @@ create table pisga_2035.cards (
     references pisga_2035.participants (session_id, id) on delete restrict
 );
 create index cards_session_idx on pisga_2035.cards (session_id);
+
+-- Optional profile photo (decision D1). One small JPEG per card, downscaled in
+-- the browser. It is saved together with the card and is as immutable as the
+-- card. Readable only through api_photos: by its owner, and by the members of
+-- the owner's group once the draw is done. Never by the facilitator.
+create table pisga_2035.card_photos (
+  participant_id  uuid primary key,
+  session_id      uuid not null,
+  image           text not null check (
+                    char_length(image) between 100 and 140000
+                    and image ~ '^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}$'),
+  created_at      timestamptz not null default now(),
+  constraint card_photos_card_fkey
+    foreign key (participant_id) references pisga_2035.cards (participant_id) on delete restrict,
+  constraint card_photos_participant_same_session_fkey
+    foreign key (session_id, participant_id)
+    references pisga_2035.participants (session_id, id) on delete restrict
+);
+create index card_photos_session_idx on pisga_2035.card_photos (session_id);
 
 create table pisga_2035.draws (
   session_id       uuid primary key references pisga_2035.sessions (id) on delete restrict,
@@ -150,6 +169,7 @@ create table pisga_2035.rate_limits (
 alter table pisga_2035.sessions       enable row level security;
 alter table pisga_2035.participants   enable row level security;
 alter table pisga_2035.cards          enable row level security;
+alter table pisga_2035.card_photos    enable row level security;
 alter table pisga_2035.draws          enable row level security;
 alter table pisga_2035.groups         enable row level security;
 alter table pisga_2035.group_members  enable row level security;
@@ -170,6 +190,8 @@ end
 $$;
 
 create trigger cards_immutable before update on pisga_2035.cards
+  for each row execute function pisga_2035._forbid_update();
+create trigger card_photos_immutable before update on pisga_2035.card_photos
   for each row execute function pisga_2035._forbid_update();
 create trigger draws_immutable before update on pisga_2035.draws
   for each row execute function pisga_2035._forbid_update();
@@ -259,8 +281,19 @@ as $$
   );
 $$;
 
--- Snapshot for one participant: own card, own state, own partners (name and
--- short code only). Never contains another participant's answers.
+-- Whether a participant saved a photo with the card. A flag only: the image
+-- itself is never part of a snapshot.
+create function pisga_2035._has_photo(p_participant_id uuid)
+returns boolean
+language sql
+stable
+set search_path = pisga_2035, pg_temp
+as $$
+  select exists (select 1 from card_photos where participant_id = p_participant_id);
+$$;
+
+-- Snapshot for one participant: own card, own state, own partners (name, short
+-- code and a "has a photo" flag). Never contains another participant's answers.
 create function pisga_2035._me_snapshot(
   p_session pisga_2035.sessions,
   p_participant pisga_2035.participants,
@@ -300,7 +333,10 @@ begin
     else
       v_state := 'assigned';
       select coalesce(
-               jsonb_agg(_person(o.display_name, o.short_code, o.name_key, v_dups) order by o.joined_at, o.id),
+               jsonb_agg(
+                 _person(o.display_name, o.short_code, o.name_key, v_dups)
+                   || jsonb_build_object('hasPhoto', _has_photo(o.id))
+                 order by o.joined_at, o.id),
                '[]'::jsonb)
         into v_partners
       from group_members m
@@ -318,7 +354,7 @@ begin
       'revision', p_session.revision
     ),
     'me', _person(p_participant.display_name, p_participant.short_code, p_participant.name_key, v_dups)
-          || jsonb_build_object('state', v_state),
+          || jsonb_build_object('state', v_state, 'hasPhoto', _has_photo(p_participant.id)),
     'card', case when v_card.participant_id is null then null else jsonb_build_object(
       'answers', jsonb_build_array(v_card.answer_1, v_card.answer_2, v_card.answer_3, v_card.answer_4),
       'submittedAt', v_card.submitted_at
@@ -453,6 +489,28 @@ begin
 end
 $$;
 
+-- Reads a counter without touching it: true while the bucket is under the limit.
+create function pisga_2035.api_rate_check(p_bucket text, p_limit integer, p_window_seconds integer)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = pisga_2035, pg_temp
+as $$
+declare
+  v_window timestamptz;
+  v_hits integer;
+begin
+  if p_window_seconds < 1 or p_limit < 1 then
+    raise exception 'pisga_2035: invalid rate limit parameters';
+  end if;
+  v_window := to_timestamp(floor(extract(epoch from clock_timestamp()) / p_window_seconds) * p_window_seconds);
+  select hits into v_hits from rate_limits
+   where bucket = left(p_bucket, 120) and window_start = v_window;
+  return coalesce(v_hits, 0) < p_limit;
+end
+$$;
+
 create function pisga_2035.api_create_session(p_title text)
 returns jsonb
 language plpgsql
@@ -470,13 +528,13 @@ begin
   end if;
   loop
     v_attempt := v_attempt + 1;
-    v_code := _random_code(8);
+    v_code := _random_code(4);
     begin
       insert into sessions (join_code, title) values (v_code, v_title)
       returning * into v_session;
       exit;
     exception when unique_violation then
-      if v_attempt >= 5 then
+      if v_attempt >= 20 then
         raise;
       end if;
     end;
@@ -678,7 +736,8 @@ create function pisga_2035.api_submit(
   p_answer_2 text,
   p_answer_3 text,
   p_answer_4 text,
-  p_share_counts boolean
+  p_share_counts boolean,
+  p_photo text
 )
 returns jsonb
 language plpgsql
@@ -721,8 +780,19 @@ begin
     end if;
   end loop;
 
+  if p_photo is not null and (
+       char_length(p_photo) not between 100 and 140000
+       or p_photo !~ '^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}$') then
+    return jsonb_build_object('ok', false, 'code', 'INVALID_INPUT');
+  end if;
+
   insert into cards (participant_id, session_id, answer_1, answer_2, answer_3, answer_4, submitted_at)
   values (v_participant.id, v_session.id, v_answers[1], v_answers[2], v_answers[3], v_answers[4], v_now);
+
+  if p_photo is not null then
+    insert into card_photos (participant_id, session_id, image, created_at)
+    values (v_participant.id, v_session.id, p_photo, v_now);
+  end if;
 
   update participants set submitted_at = v_now where id = v_participant.id
   returning * into v_participant;
@@ -732,6 +802,56 @@ begin
 
   return jsonb_build_object('ok', true, 'alreadySubmitted', false,
     'snapshot', _me_snapshot(v_session, v_participant, p_share_counts));
+end
+$$;
+
+-- Photos one participant may see: their own, and after the draw those of the
+-- other members of their group. Nobody else's, and nothing before the draw.
+-- Fetched once by the browser; images are never part of a polled snapshot.
+create function pisga_2035.api_photos(p_code text, p_token_hash text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = pisga_2035, pg_temp
+as $$
+declare
+  v_session sessions%rowtype;
+  v_participant participants%rowtype;
+  v_group uuid;
+  v_mine text;
+  v_partners jsonb := '[]'::jsonb;
+begin
+  select * into v_session from sessions where join_code = p_code;
+  if not found then
+    return jsonb_build_object('ok', false, 'code', 'SESSION_NOT_FOUND');
+  end if;
+  select * into v_participant
+  from participants
+  where session_id = v_session.id and resume_token_hash = p_token_hash;
+  if not found then
+    return jsonb_build_object('ok', false, 'code', 'UNAUTHORIZED');
+  end if;
+
+  select image into v_mine from card_photos where participant_id = v_participant.id;
+
+  if v_session.status = 'drawn' then
+    select group_id into v_group
+    from group_members
+    where session_id = v_session.id and participant_id = v_participant.id;
+    if v_group is not null then
+      select coalesce(
+               jsonb_agg(jsonb_build_object('shortCode', o.short_code, 'image', f.image) order by o.joined_at, o.id),
+               '[]'::jsonb)
+        into v_partners
+      from group_members m
+      join participants o on o.id = m.participant_id
+      join card_photos f on f.participant_id = o.id
+      where m.group_id = v_group and m.participant_id <> v_participant.id;
+    end if;
+  end if;
+
+  return jsonb_build_object('ok', true, 'me', v_mine, 'partners', v_partners);
 end
 $$;
 
@@ -849,13 +969,15 @@ revoke all on all tables in schema pisga_2035 from public;
 
 grant usage on schema pisga_2035 to pisga_2035_api;
 grant execute on function pisga_2035.api_rate_limit(text, integer, integer) to pisga_2035_api;
+grant execute on function pisga_2035.api_rate_check(text, integer, integer) to pisga_2035_api;
 grant execute on function pisga_2035.api_create_session(text) to pisga_2035_api;
 grant execute on function pisga_2035.api_list_sessions() to pisga_2035_api;
 grant execute on function pisga_2035.api_admin_session(uuid, bigint) to pisga_2035_api;
 grant execute on function pisga_2035.api_public_session(text, bigint) to pisga_2035_api;
 grant execute on function pisga_2035.api_join(text, text, text, boolean, integer) to pisga_2035_api;
 grant execute on function pisga_2035.api_me(text, text, bigint, boolean) to pisga_2035_api;
-grant execute on function pisga_2035.api_submit(text, text, text, text, text, text, boolean) to pisga_2035_api;
+grant execute on function pisga_2035.api_submit(text, text, text, text, text, text, boolean, text) to pisga_2035_api;
+grant execute on function pisga_2035.api_photos(text, text) to pisga_2035_api;
 grant execute on function pisga_2035.api_draw(uuid, bigint) to pisga_2035_api;
 
 -- Supabase's built-in API roles get nothing here. They have no USAGE on the
