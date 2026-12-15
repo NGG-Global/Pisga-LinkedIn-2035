@@ -1,0 +1,605 @@
+// LinkedIn 2035 | Pisga — activity API, runtime-neutral core.
+//
+// This module uses only Web-standard APIs (Request, Response, WebCrypto), so the
+// same code runs inside a Supabase Edge Function (Deno) and inside the local
+// Node development server that the tests use.
+//
+// Authorisation model (the function does NOT rely on the gateway JWT):
+//   * Facilitator: POST /admin/login exchanges the facilitator secret for a
+//     short-lived HMAC-signed token, sent afterwards in the `x-pisga-admin` header.
+//   * Participant: a random 256-bit resume token generated in the browser and
+//     sent in the `x-pisga-token` header. Only its SHA-256 hash reaches the database.
+// The database role used here can only EXECUTE pisga_2035.api_* functions.
+//
+// Nothing in this file logs tokens, names, card answers or secrets.
+
+export type ErrorCode =
+  | 'SESSION_NOT_FOUND'
+  | 'SESSION_CLOSED'
+  | 'SESSION_FULL'
+  | 'INVALID_INPUT'
+  | 'UNAUTHORIZED'
+  | 'NO_SUBMISSIONS'
+  | 'STALE_CONFIRMATION'
+  | 'RATE_LIMITED'
+  | 'NOT_FOUND'
+  | 'SERVER_ERROR';
+
+/** Result object returned by every pisga_2035.api_* SQL function. */
+export interface DbResult {
+  ok: boolean;
+  code?: ErrorCode;
+  [key: string]: unknown;
+}
+
+/** Thin, typed gateway to the SQL functions. Implemented in db.ts. */
+export interface ActivityDb {
+  ping(): Promise<void>;
+  rateLimit(bucket: string, limit: number, windowSeconds: number): Promise<boolean>;
+  createSession(title: string): Promise<DbResult>;
+  listSessions(): Promise<DbResult>;
+  adminSession(sessionId: string, knownRevision: number | null): Promise<DbResult>;
+  publicSession(code: string, knownRevision: number | null): Promise<DbResult>;
+  join(code: string, name: string, tokenHash: string, shareCounts: boolean, maxParticipants: number): Promise<DbResult>;
+  me(code: string, tokenHash: string, knownRevision: number | null, shareCounts: boolean): Promise<DbResult>;
+  submit(code: string, tokenHash: string, answers: [string, string, string, string], shareCounts: boolean): Promise<DbResult>;
+  draw(sessionId: string, expectedRevision: number): Promise<DbResult>;
+}
+
+export interface ApiConfig {
+  /** Facilitator secret. Must be at least 16 characters, otherwise the API fails closed. */
+  adminSecret: string;
+  /** Exact origins allowed by CORS, e.g. https://activity.example.org */
+  allowedOrigins: string[];
+  /** D2: share aggregate "ready of joined" counts with participants while the session is open. */
+  shareCounts: boolean;
+  maxParticipants: number;
+  adminTokenTtlMinutes: number;
+}
+
+export interface LogEntry {
+  level: 'info' | 'warn' | 'error';
+  requestId: string;
+  route: string;
+  method: string;
+  status: number;
+  ms: number;
+  code?: string;
+  detail?: string;
+}
+
+export interface ApiDeps {
+  db: ActivityDb;
+  config: ApiConfig;
+  /**
+   * Fire-and-forget change notification. Must never throw. Carries no personal data.
+   * `urgent` marks the draw: it must reach the phones at once and is never held back.
+   */
+  notify(channelId: string, revision: number, urgent: boolean): void;
+  log(entry: LogEntry): void;
+  now?(): number;
+}
+
+const STATUS_BY_CODE: Record<ErrorCode, number> = {
+  SESSION_NOT_FOUND: 404,
+  SESSION_CLOSED: 409,
+  SESSION_FULL: 409,
+  INVALID_INPUT: 400,
+  UNAUTHORIZED: 401,
+  NO_SUBMISSIONS: 409,
+  STALE_CONFIRMATION: 409,
+  RATE_LIMITED: 429,
+  NOT_FOUND: 404,
+  SERVER_ERROR: 500,
+};
+
+const MESSAGE_BY_CODE: Record<ErrorCode, string> = {
+  SESSION_NOT_FOUND: 'The session was not found.',
+  SESSION_CLOSED: 'The session is closed.',
+  SESSION_FULL: 'The session has reached its participant limit.',
+  INVALID_INPUT: 'The request is not valid.',
+  UNAUTHORIZED: 'Not authorised.',
+  NO_SUBMISSIONS: 'No cards have been submitted yet.',
+  STALE_CONFIRMATION: 'The session changed since the confirmation was shown.',
+  RATE_LIMITED: 'Too many requests. Try again shortly.',
+  NOT_FOUND: 'Not found.',
+  SERVER_ERROR: 'Something went wrong.',
+};
+
+export const FUNCTION_NAME = 'pisga-2035-api';
+const MAX_BODY_BYTES = 32 * 1024;
+const CODE_RE = /^[A-HJ-NP-Z2-9]{6,12}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
+const ALLOWED_HEADERS = 'authorization, apikey, content-type, x-client-info, x-pisga-token, x-pisga-admin';
+
+const encoder = new TextEncoder();
+
+class ApiError extends Error {
+  constructor(
+    public code: ErrorCode,
+    public extra: Record<string, unknown> = {},
+  ) {
+    super(code);
+  }
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64Url(value: string): Uint8Array<ArrayBuffer> | null {
+  try {
+    const padded = value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (value.length % 4)) % 4);
+    const binary = atob(padded);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function toHex(buffer: ArrayBuffer): string {
+  return Array.from(new Uint8Array(buffer), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function sha256Hex(value: string): Promise<string> {
+  return toHex(await crypto.subtle.digest('SHA-256', encoder.encode(value)));
+}
+
+async function hmacKey(raw: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+  return crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+}
+
+async function deriveKey(secret: string, purpose: string): Promise<CryptoKey> {
+  const root = await hmacKey(encoder.encode(secret));
+  const derived = await crypto.subtle.sign('HMAC', root, encoder.encode(purpose));
+  return hmacKey(new Uint8Array(derived));
+}
+
+/** Number of user-perceived code points, so the limit matches PostgreSQL's char_length. */
+function codePoints(value: string): number {
+  return Array.from(value).length;
+}
+
+function normaliseName(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const name = value.replace(/\s+/g, ' ').trim();
+  const length = codePoints(name);
+  return length >= 1 && length <= 40 ? name : null;
+}
+
+function normaliseAnswer(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const answer = value.replace(/\r\n/g, '\n').trim();
+  const length = codePoints(answer);
+  return length >= 1 && length <= 500 ? answer : null;
+}
+
+export function createHandler(deps: ApiDeps): (req: Request) => Promise<Response> {
+  const { db, config } = deps;
+  const now = deps.now ?? (() => Date.now());
+  const configured = config.adminSecret.length >= 16;
+
+  let tokenKeyPromise: Promise<CryptoKey> | null = null;
+  let ipKeyPromise: Promise<CryptoKey> | null = null;
+  const tokenKey = () => (tokenKeyPromise ??= deriveKey(config.adminSecret, 'pisga2035/admin-token/v1'));
+  const ipKey = () => (ipKeyPromise ??= deriveKey(config.adminSecret, 'pisga2035/rate-limit/v1'));
+
+  // A per-process random key lets us compare the submitted secret in constant time.
+  const compareKeyPromise = hmacKey(crypto.getRandomValues(new Uint8Array(32)));
+
+  async function secretsMatch(candidate: string): Promise<boolean> {
+    const key = await compareKeyPromise;
+    const expected = await crypto.subtle.sign('HMAC', key, encoder.encode(config.adminSecret));
+    return crypto.subtle.verify('HMAC', key, expected, encoder.encode(candidate));
+  }
+
+  async function issueAdminToken(): Promise<{ token: string; expiresAt: string }> {
+    const expiresMs = now() + config.adminTokenTtlMinutes * 60_000;
+    const nonce = toBase64Url(crypto.getRandomValues(new Uint8Array(12)));
+    const payload = `v1.${Math.floor(expiresMs / 1000)}.${nonce}`;
+    const signature = await crypto.subtle.sign('HMAC', await tokenKey(), encoder.encode(payload));
+    return { token: `${payload}.${toBase64Url(new Uint8Array(signature))}`, expiresAt: new Date(expiresMs).toISOString() };
+  }
+
+  async function requireAdmin(req: Request): Promise<void> {
+    const token = req.headers.get('x-pisga-admin') ?? '';
+    const parts = token.split('.');
+    if (parts.length !== 4 || parts[0] !== 'v1' || !/^\d{1,12}$/.test(parts[1])) {
+      throw new ApiError('UNAUTHORIZED');
+    }
+    const signature = fromBase64Url(parts[3]);
+    if (!signature) throw new ApiError('UNAUTHORIZED');
+    const valid = await crypto.subtle.verify(
+      'HMAC',
+      await tokenKey(),
+      signature,
+      encoder.encode(`${parts[0]}.${parts[1]}.${parts[2]}`),
+    );
+    if (!valid || Number(parts[1]) * 1000 <= now()) throw new ApiError('UNAUTHORIZED');
+  }
+
+  async function participantHash(req: Request): Promise<string> {
+    const token = req.headers.get('x-pisga-token') ?? '';
+    if (!TOKEN_RE.test(token)) throw new ApiError('UNAUTHORIZED');
+    return sha256Hex(token);
+  }
+
+  async function limit(req: Request, action: string, max: number, windowSeconds: number): Promise<void> {
+    const forwarded = req.headers.get('x-forwarded-for') ?? '';
+    const ip = forwarded.split(',')[0].trim() || 'unknown';
+    const digest = await crypto.subtle.sign('HMAC', await ipKey(), encoder.encode(ip));
+    const allowed = await db.rateLimit(`${action}:${toHex(digest).slice(0, 32)}`, max, windowSeconds);
+    if (!allowed) throw new ApiError('RATE_LIMITED');
+  }
+
+  async function readJson(req: Request): Promise<Record<string, unknown>> {
+    const text = await req.text();
+    if (encoder.encode(text).length > MAX_BODY_BYTES) throw new ApiError('INVALID_INPUT');
+    if (!text) return {};
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+    } catch {
+      // fall through
+    }
+    throw new ApiError('INVALID_INPUT');
+  }
+
+  function knownRevision(url: URL): number | null {
+    const raw = url.searchParams.get('rev');
+    if (raw === null) return null;
+    if (!/^\d{1,15}$/.test(raw)) throw new ApiError('INVALID_INPUT');
+    return Number(raw);
+  }
+
+  function parseCode(raw: string): string {
+    const code = raw.toUpperCase();
+    // An impossible code is reported exactly like an unknown one.
+    if (!CODE_RE.test(code)) throw new ApiError('SESSION_NOT_FOUND');
+    return code;
+  }
+
+  function parseSessionId(raw: string): string {
+    const id = raw.toLowerCase();
+    if (!UUID_RE.test(id)) throw new ApiError('SESSION_NOT_FOUND');
+    return id;
+  }
+
+  /** Turns a SQL-level failure into an ApiError; passes successful results through. */
+  function unwrap(result: DbResult): DbResult {
+    if (result.ok) return result;
+    const { code, ok: _ok, ...extra } = result;
+    throw new ApiError(code && code in STATUS_BY_CODE ? code : 'SERVER_ERROR', extra);
+  }
+
+  function announce(snapshot: unknown, urgent = false): void {
+    const session = (snapshot as { session?: { channelId?: string; revision?: number } } | undefined)?.session;
+    if (session?.channelId && typeof session.revision === 'number') {
+      try {
+        deps.notify(session.channelId, session.revision, urgent);
+      } catch {
+        // A lost notification is recovered by the clients' refetch.
+      }
+    }
+  }
+
+  function corsHeaders(req: Request): Record<string, string> {
+    const origin = req.headers.get('origin');
+    const headers: Record<string, string> = { vary: 'Origin' };
+    if (origin && config.allowedOrigins.includes(origin)) {
+      headers['access-control-allow-origin'] = origin;
+      headers['access-control-allow-methods'] = 'GET, POST, OPTIONS';
+      headers['access-control-allow-headers'] = ALLOWED_HEADERS;
+      headers['access-control-expose-headers'] = 'x-request-id';
+      headers['access-control-max-age'] = '600';
+    }
+    return headers;
+  }
+
+  type Route = { name: string; run: () => Promise<Record<string, unknown>> };
+
+  function match(req: Request, url: URL, segments: string[]): Route | null {
+    const method = req.method;
+    const [a, b, c, d] = segments;
+
+    if (method === 'GET' && segments.length === 1 && a === 'health') {
+      return {
+        name: 'GET /health',
+        run: async () => {
+          await db.ping();
+          return { status: 'ok', configured };
+        },
+      };
+    }
+
+    if (method === 'POST' && segments.length === 2 && a === 'admin' && b === 'login') {
+      return {
+        name: 'POST /admin/login',
+        run: async () => {
+          await limit(req, 'login', 8, 600);
+          const allowedGlobally = await db.rateLimit('login:all', 60, 600);
+          if (!allowedGlobally) throw new ApiError('RATE_LIMITED');
+          const body = await readJson(req);
+          const secret = typeof body.secret === 'string' ? body.secret : '';
+          if (!secret || secret.length > 512 || !(await secretsMatch(secret))) throw new ApiError('UNAUTHORIZED');
+          return issueAdminToken();
+        },
+      };
+    }
+
+    if (method === 'GET' && segments.length === 2 && a === 'admin' && b === 'sessions') {
+      return {
+        name: 'GET /admin/sessions',
+        run: async () => {
+          await requireAdmin(req);
+          const result = unwrap(await db.listSessions());
+          return { sessions: result.sessions };
+        },
+      };
+    }
+
+    if (method === 'POST' && segments.length === 1 && a === 'sessions') {
+      return {
+        name: 'POST /sessions',
+        run: async () => {
+          await requireAdmin(req);
+          const body = await readJson(req);
+          const title = typeof body.title === 'string' ? body.title.replace(/\s+/g, ' ').trim() : '';
+          if (codePoints(title) < 1 || codePoints(title) > 80) throw new ApiError('INVALID_INPUT');
+          const result = unwrap(await db.createSession(title));
+          return { snapshot: result.snapshot };
+        },
+      };
+    }
+
+    if (segments.length === 3 && a === 'admin' && b === 'sessions' && method === 'GET') {
+      return {
+        name: 'GET /admin/sessions/:id',
+        run: async () => {
+          await requireAdmin(req);
+          const result = unwrap(await db.adminSession(parseSessionId(c), knownRevision(url)));
+          return result.unchanged ? { unchanged: true, revision: result.revision } : { snapshot: result.snapshot };
+        },
+      };
+    }
+
+    if (segments.length === 4 && a === 'admin' && b === 'sessions' && d === 'draw' && method === 'POST') {
+      return {
+        name: 'POST /admin/sessions/:id/draw',
+        run: async () => {
+          await requireAdmin(req);
+          const body = await readJson(req);
+          const expected = body.expectedRevision;
+          if (typeof expected !== 'number' || !Number.isSafeInteger(expected) || expected < 1) {
+            throw new ApiError('INVALID_INPUT');
+          }
+          const result = unwrap(await db.draw(parseSessionId(c), expected));
+          if (!result.alreadyDrawn) announce(result.snapshot, true);
+          return { snapshot: result.snapshot, alreadyDrawn: result.alreadyDrawn === true };
+        },
+      };
+    }
+
+    if (segments.length === 3 && a === 'sessions' && c === 'public' && method === 'GET') {
+      return {
+        name: 'GET /sessions/:code/public',
+        run: async () => {
+          await limit(req, 'public', 600, 60);
+          const result = unwrap(await db.publicSession(parseCode(b), knownRevision(url)));
+          return result.unchanged ? { unchanged: true, revision: result.revision } : { session: result.session };
+        },
+      };
+    }
+
+    if (segments.length === 3 && a === 'sessions' && c === 'join' && method === 'POST') {
+      return {
+        name: 'POST /sessions/:code/join',
+        run: async () => {
+          await limit(req, 'join', 240, 60);
+          const code = parseCode(b);
+          const hash = await participantHash(req);
+          const body = await readJson(req);
+          const name = normaliseName(body.name);
+          if (!name) throw new ApiError('INVALID_INPUT');
+          const result = unwrap(await db.join(code, name, hash, config.shareCounts, config.maxParticipants));
+          if (!result.resumed) announce(result.snapshot);
+          return { snapshot: result.snapshot, resumed: result.resumed === true };
+        },
+      };
+    }
+
+    if (segments.length === 3 && a === 'sessions' && c === 'me' && method === 'GET') {
+      return {
+        name: 'GET /sessions/:code/me',
+        run: async () => {
+          const code = parseCode(b);
+          const hash = await participantHash(req);
+          const result = unwrap(await db.me(code, hash, knownRevision(url), config.shareCounts));
+          return result.unchanged ? { unchanged: true, revision: result.revision } : { snapshot: result.snapshot };
+        },
+      };
+    }
+
+    if (segments.length === 4 && a === 'sessions' && c === 'me' && d === 'submit' && method === 'POST') {
+      return {
+        name: 'POST /sessions/:code/me/submit',
+        run: async () => {
+          const code = parseCode(b);
+          const hash = await participantHash(req);
+          const body = await readJson(req);
+          const raw = Array.isArray(body.answers) ? body.answers : [];
+          const answers = raw.map(normaliseAnswer);
+          if (raw.length !== 4 || answers.some((answer) => answer === null)) throw new ApiError('INVALID_INPUT');
+          const result = unwrap(
+            await db.submit(code, hash, answers as [string, string, string, string], config.shareCounts),
+          );
+          if (!result.alreadySubmitted) announce(result.snapshot);
+          return { snapshot: result.snapshot, alreadySubmitted: result.alreadySubmitted === true };
+        },
+      };
+    }
+
+    return null;
+  }
+
+  return async function handle(req: Request): Promise<Response> {
+    const started = now();
+    const requestId = crypto.randomUUID();
+    const cors = corsHeaders(req);
+    const baseHeaders: Record<string, string> = {
+      ...cors,
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      'x-request-id': requestId,
+    };
+
+    if (req.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: cors });
+    }
+
+    const url = new URL(req.url);
+    const all = url.pathname.split('/').filter(Boolean);
+    const at = all.lastIndexOf(FUNCTION_NAME);
+    const segments = at >= 0 ? all.slice(at + 1) : all;
+    const route = match(req, url, segments);
+    const routeName = route?.name ?? 'unmatched';
+
+    let status = 200;
+    let body: Record<string, unknown>;
+    let code: string | undefined;
+    let detail: string | undefined;
+    try {
+      if (!route) throw new ApiError('NOT_FOUND');
+      if (!configured && routeName !== 'GET /health') {
+        detail = 'PISGA2035_ADMIN_SECRET is missing or shorter than 16 characters';
+        throw new ApiError('SERVER_ERROR');
+      }
+      body = { ok: true, ...(await route.run()), requestId };
+    } catch (error) {
+      const apiError = error instanceof ApiError ? error : new ApiError('SERVER_ERROR');
+      if (!(error instanceof ApiError)) {
+        // Keep the database error class for operators; never send it to the client.
+        const pgCode = (error as { code?: unknown } | null)?.code;
+        detail = `unexpected:${typeof pgCode === 'string' ? pgCode : (error as Error)?.name ?? 'error'}`;
+      }
+      code = apiError.code;
+      status = STATUS_BY_CODE[apiError.code];
+      body = {
+        ok: false,
+        error: { code: apiError.code, message: MESSAGE_BY_CODE[apiError.code] },
+        ...apiError.extra,
+        requestId,
+      };
+    }
+
+    deps.log({
+      level: status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info',
+      requestId,
+      route: routeName,
+      method: req.method,
+      status,
+      ms: now() - started,
+      ...(code ? { code } : {}),
+      ...(detail ? { detail } : {}),
+    });
+
+    return new Response(JSON.stringify(body), { status, headers: baseHeaders });
+  };
+}
+
+/** Parses the environment into an ApiConfig. Shared by the Deno entry and the dev server. */
+export function configFromEnv(env: (name: string) => string | undefined): ApiConfig {
+  const ttl = Number(env('PISGA2035_ADMIN_TOKEN_TTL_MINUTES') ?? '480');
+  const max = Number(env('PISGA2035_MAX_PARTICIPANTS') ?? '300');
+  return {
+    adminSecret: env('PISGA2035_ADMIN_SECRET') ?? '',
+    allowedOrigins: (env('PISGA2035_ALLOWED_ORIGINS') ?? '')
+      .split(',')
+      .map((origin) => origin.trim().replace(/\/+$/, ''))
+      .filter(Boolean),
+    shareCounts: (env('PISGA2035_SHARE_COUNTS') ?? 'true').toLowerCase() !== 'false',
+    maxParticipants: Number.isFinite(max) && max >= 1 ? Math.min(Math.floor(max), 900) : 300,
+    adminTokenTtlMinutes: Number.isFinite(ttl) && ttl >= 5 ? Math.min(Math.floor(ttl), 24 * 60) : 480,
+  };
+}
+
+/** Builds the Realtime Broadcast request body: a revision number and nothing else. */
+export function broadcastBody(channelId: string, revision: number): string {
+  return JSON.stringify({
+    messages: [
+      {
+        topic: `pisga2035:session:${channelId}`,
+        event: 'session_changed',
+        payload: { event: 'session_changed', revision },
+        // A public channel: the topic is unguessable and the payload says nothing.
+        private: false,
+      },
+    ],
+  });
+}
+
+/**
+ * Limits how often one session is announced. In a full room every join and
+ * every saved card would otherwise be delivered to every phone, and Realtime
+ * counts each delivery against the quota of the whole (shared) project.
+ *
+ * The first change goes out at once. Changes that follow within `intervalMs`
+ * are merged into one notification at the end of the interval, carrying the
+ * latest revision, so the last change is never lost. An urgent notification
+ * (the draw) always goes out immediately.
+ */
+export function createCoalescingNotifier(
+  send: (channelId: string, revision: number) => Promise<void>,
+  options: {
+    intervalMs: number;
+    /** Keeps the runtime alive until a delayed notification has been sent (EdgeRuntime.waitUntil). */
+    keepAlive?: (pending: Promise<unknown>) => void;
+    now?: () => number;
+  },
+): (channelId: string, revision: number, urgent: boolean) => void {
+  const now = options.now ?? (() => Date.now());
+  const keepAlive = options.keepAlive ?? (() => {});
+  const channels = new Map<string, { lastSent: number; pending: number | null }>();
+
+  const dispatch = (channelId: string, revision: number) => {
+    keepAlive(send(channelId, revision).catch(() => {}));
+  };
+
+  return (channelId, revision, urgent) => {
+    const state = channels.get(channelId) ?? { lastSent: Number.NEGATIVE_INFINITY, pending: null };
+    channels.set(channelId, state);
+    const elapsed = now() - state.lastSent;
+
+    if (urgent || options.intervalMs <= 0 || (elapsed >= options.intervalMs && state.pending === null)) {
+      state.lastSent = now();
+      state.pending = null; // an urgent notification supersedes anything waiting
+      dispatch(channelId, revision);
+      return;
+    }
+    if (state.pending !== null) {
+      state.pending = Math.max(state.pending, revision);
+      return;
+    }
+    state.pending = revision;
+    const wait = Math.max(0, options.intervalMs - elapsed);
+    keepAlive(
+      new Promise<void>((resolve) => {
+        setTimeout(() => {
+          const latest = state.pending;
+          state.pending = null;
+          if (latest !== null) {
+            state.lastSent = now();
+            dispatch(channelId, latest);
+          }
+          resolve();
+        }, wait);
+      }),
+    );
+  };
+}

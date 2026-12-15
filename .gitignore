@@ -1,0 +1,17 @@
+node_modules
+dist
+*.local
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+test-results
+playwright-report
+tests/e2e/.artifacts
+
+# Ploni is a licensed font. This repository is public, so the font files are
+# never committed. See README ("גופן Ploni").
+public/fonts/*
+!public/fonts/README.md
+
+dist-e2e

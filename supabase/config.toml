@@ -1,0 +1,11 @@
+# Used only by `supabase functions deploy` (and local `supabase functions serve`).
+#
+# This repository shares a Supabase project with other applications. Do NOT run
+# `supabase db push`, `supabase db reset`, `supabase config push` or
+# `supabase migration repair` against that project from here.
+project_id = "pisga-linkedin-2035"
+
+# The function authenticates every request itself (facilitator token or
+# participant token), so the gateway's JWT check is switched off.
+[functions.pisga-2035-api]
+verify_jwt = false

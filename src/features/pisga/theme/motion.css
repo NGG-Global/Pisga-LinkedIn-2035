@@ -1,0 +1,136 @@
+/* Motion layer — ported verbatim from the approved prototype (design/motion.css).
+   The Ploni @font-face rules live in theme/fonts.ts because the font files are licensed
+   and are not part of this public repository. */
+/* Pisga · LinkedIn 2035 — motion layer. Every animation is decorative and switches off under prefers-reduced-motion. */
+.p-rise{animation:pRise .8s cubic-bezier(.2,.7,.2,1) both}
+.p-d1{animation-delay:.08s}.p-d2{animation-delay:.18s}.p-d3{animation-delay:.3s}.p-d4{animation-delay:.42s}.p-d5{animation-delay:.56s}.p-d6{animation-delay:.72s}.p-d7{animation-delay:.9s}
+@keyframes pRise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+
+.p-fade{animation:pFade .6s ease both}
+@keyframes pFade{from{opacity:0}to{opacity:1}}
+
+.p-rule{transform-origin:right center;animation:pRule 1.1s .35s cubic-bezier(.6,0,.2,1) both}
+@keyframes pRule{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+
+.p-twinkle{animation:pTw 3.6s ease-in-out infinite}
+.p-twinkle.s2{animation-duration:4.8s;animation-delay:1.2s}.p-twinkle.s3{animation-duration:5.6s;animation-delay:2.1s}
+@keyframes pTw{0%,100%{opacity:.12}50%{opacity:.95}}
+
+.p-breathe{animation:pBreathe 8s ease-in-out infinite}
+@keyframes pBreathe{0%,100%{opacity:.6;transform:scale(1)}50%{opacity:1;transform:scale(1.05)}}
+
+.p-drift{animation:pDrift 26s ease-in-out infinite alternate}
+@keyframes pDrift{from{transform:scale(1.08) translateX(-10px)}to{transform:scale(1.14) translateX(12px)}}
+
+/* Metal-gold display text with a slow light sweep */
+.p-metal{background:linear-gradient(180deg,#F3E3B8 0%,#D9BC7C 38%,#B08A45 70%,#E2C88E 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+.p-shine{background:linear-gradient(105deg,transparent 42%,rgba(255,248,228,.95) 50%,transparent 58%) 0 0/300% 100% no-repeat,linear-gradient(180deg,#F3E3B8 0%,#D9BC7C 38%,#B08A45 70%,#E2C88E 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;animation:pShine 5.5s 1s ease-in-out infinite}
+@keyframes pShine{0%{background-position:120% 0,0 0}45%,100%{background-position:-20% 0,0 0}}
+
+/* The business card: 3D entrance, floating idle, sheen pass */
+.p-card-in{animation:pCardIn 1.15s cubic-bezier(.16,.8,.24,1) both;transform-origin:50% 100%}
+@keyframes pCardIn{from{opacity:0;transform:perspective(1400px) rotateX(18deg) translateY(46px) scale(.94)}to{opacity:1;transform:perspective(1400px) rotateX(0) translateY(0) scale(1)}}
+.p-float{animation:pFloat 7s ease-in-out infinite}
+@keyframes pFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+.p-sheen{position:absolute;inset:0;pointer-events:none;background:linear-gradient(115deg,transparent 30%,rgba(234,206,148,.16) 47%,rgba(255,250,236,.22) 50%,rgba(234,206,148,.12) 53%,transparent 70%) 0 0/260% 100% no-repeat;animation:pSheen 7s 1.4s ease-in-out infinite;mix-blend-mode:screen}
+@keyframes pSheen{0%{background-position:130% 0}40%,100%{background-position:-40% 0}}
+
+.p-pop{animation:pPop .7s cubic-bezier(.3,1.5,.5,1) both}
+@keyframes pPop{from{opacity:0;transform:scale(.55)}to{opacity:1;transform:scale(1)}}
+
+/* SVG line drawing: give the path pathLength="1" */
+.p-draw{stroke-dasharray:1;stroke-dashoffset:0;animation:pDraw 1.4s .3s cubic-bezier(.65,0,.35,1) both}
+.p-draw.slow{animation-duration:2.4s}
+@keyframes pDraw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+
+.p-orbit{animation:pOrbit 9s linear infinite;transform-origin:50% 50%}
+.p-orbit.rev{animation-direction:reverse;animation-duration:14s}
+@keyframes pOrbit{to{transform:rotate(360deg)}}
+.p-ping{animation:pPing 2.8s cubic-bezier(0,.4,.4,1) infinite}
+.p-ping.late{animation-delay:1.4s}
+@keyframes pPing{from{opacity:.55;transform:scale(1)}to{opacity:0;transform:scale(1.9)}}
+
+/* Draw result: partners arrive from both sides, the link draws between them */
+.p-from-r{animation:pFromR .9s .25s cubic-bezier(.16,.8,.24,1) both}
+.p-from-l{animation:pFromL .9s .25s cubic-bezier(.16,.8,.24,1) both}
+.p-from-b{animation:pFromB .9s .45s cubic-bezier(.16,.8,.24,1) both}
+@keyframes pFromR{from{opacity:0;transform:translateX(60px) rotate(4deg)}to{opacity:1;transform:none}}
+@keyframes pFromL{from{opacity:0;transform:translateX(-60px) rotate(-4deg)}to{opacity:1;transform:none}}
+@keyframes pFromB{from{opacity:0;transform:translateY(50px)}to{opacity:1;transform:none}}
+
+.p-bar{transition:width .9s cubic-bezier(.2,.7,.2,1)}
+.p-dot-live{animation:pLive 2s ease-in-out infinite}
+@keyframes pLive{0%,100%{opacity:1}50%{opacity:.35}}
+.p-spin{animation:pOrbit .9s linear infinite}
+
+/* Interaction states */
+.p-btn{transition:transform .18s ease,filter .2s ease,background-position .5s ease,border-color .2s ease,color .2s ease;background-size:200% 100%}
+.p-btn:hover:not(:disabled){filter:brightness(1.06);background-position:100% 0}
+.p-btn:active:not(:disabled){transform:scale(.98)}
+.p-btn:disabled{cursor:not-allowed;opacity:.45}
+.p-btn:focus-visible,.p-field:focus-visible,.p-link:focus-visible{outline:2px solid #EACE94;outline-offset:3px}
+.p-field{transition:border-color .2s ease,background-color .2s ease}
+.p-field:focus{border-color:#C2A063 !important;background-color:#13265A !important}
+.p-field::placeholder{color:#7F8DAE}
+.p-lift{transition:transform .35s cubic-bezier(.2,.7,.2,1),border-color .3s ease}
+.p-lift:hover{transform:translateY(-3px)}
+.p-tilt{transition:transform .6s cubic-bezier(.2,.7,.2,1)}
+.p-tilt:hover{transform:perspective(1400px) rotateX(3deg) rotateY(-4deg) translateY(-4px)}
+
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none !important;transition:none !important}}
+
+/* ===== v2 · Galaxy of cards (pure 2D: an ellipse is a circle squashed by scaleY, undone on each card) ===== */
+.g-ell{position:absolute;left:50%;top:50%;width:0;height:0;transform:scaleY(.42)}
+.g-ring{position:absolute;left:0;top:0;width:0;height:0;animation:gSpin 24s linear infinite}
+.g-ring.rev{animation-name:gSpinR;animation-duration:34s}
+.g-slot{position:absolute;left:0;top:0;width:0;height:0}
+.g-ctr{position:absolute;left:0;top:0;width:0;height:0;animation:gSpinR 24s linear infinite}
+.g-ring.rev .g-ctr{animation-name:gSpin;animation-duration:34s}
+.g-face{position:absolute;left:0;top:0;width:0;height:0;transform:scaleY(2.381)}
+.g-depth{position:absolute;left:0;top:0;width:0;height:0;animation:gDepth 24s linear infinite}
+.g-ring.rev .g-depth{animation-duration:34s;animation-direction:reverse}
+@keyframes gSpin{to{transform:rotate(360deg)}}
+@keyframes gSpinR{to{transform:rotate(-360deg)}}
+@keyframes gDepth{0%,100%{transform:scale(.6);opacity:.4}50%{transform:scale(1.14);opacity:1}}
+.g-card{position:absolute;left:-23px;top:-30px;width:46px;height:60px;box-sizing:border-box;border-radius:9px;border:1px solid rgba(217,188,124,.75);background:linear-gradient(180deg,#1A3170 0%,#0F1F4B 100%);box-shadow:0 6px 16px rgba(3,8,24,.55);display:flex;flex-direction:column;align-items:center;gap:5px;padding-top:9px}
+.g-card i{display:block;width:18px;height:18px;border-radius:50%;background:linear-gradient(160deg,#F3E3B8,#B08A45)}
+.g-card b{display:block;width:26px;height:3px;border-radius:2px;background:rgba(207,214,228,.55)}
+.g-card b+b{width:18px;background:rgba(207,214,228,.3)}
+.g-card.sm{left:-15px;top:-20px;width:30px;height:40px;border-radius:6px;gap:3px;padding-top:6px}
+.g-card.sm i{width:11px;height:11px}.g-card.sm b{width:16px;height:2px}.g-card.sm b+b{width:11px}
+.g-card.wait{border:1px dashed rgba(169,181,207,.55);background:rgba(15,31,75,.55);box-shadow:none}
+.g-card.wait i{background:#263A6E}
+.g-rings{position:absolute;inset:0;transition:opacity 1.1s ease,filter 1.1s ease}
+.g-rings.dim{opacity:.16;filter:blur(1.5px)}
+.g-rings-in{position:absolute;inset:0;animation:gRingsIn 1.6s cubic-bezier(.16,.8,.24,1) both}
+@keyframes gRingsIn{from{opacity:0;transform:scale(.55) rotate(-25deg)}to{opacity:1;transform:none}}
+
+/* Warp launch */
+.g-ray{position:absolute;left:50%;top:50%;width:0;height:0}
+.g-streak{position:absolute;left:-1px;top:0;width:2px;height:150px;transform-origin:50% 0;background:linear-gradient(180deg,rgba(243,227,184,0) 0%,rgba(243,227,184,.95) 40%,rgba(217,188,124,0) 100%);animation:gWarp 1.5s cubic-bezier(.5,0,.2,1) both}
+@keyframes gWarp{0%{opacity:0;transform:translateY(20px) scaleY(.05)}30%{opacity:1}100%{opacity:0;transform:translateY(470px) scaleY(1.4)}}
+.g-launch{animation:gLaunch 1.5s cubic-bezier(.16,.8,.24,1) both}
+@keyframes gLaunch{0%{opacity:0;transform:translateY(330px) scale(1.7)}55%{opacity:1}100%{opacity:1;transform:none}}
+.g-nebula{animation:gNebula 9s ease-in-out infinite}
+@keyframes gNebula{0%,100%{opacity:.7;transform:scale(1) rotate(0deg)}50%{opacity:1;transform:scale(1.12) rotate(8deg)}}
+
+/* Lock-on and docking */
+.g-dock{transition:transform 1.1s cubic-bezier(.65,0,.25,1)}
+.g-arrive-p{animation:gArriveP 1.6s .35s cubic-bezier(.2,.75,.25,1) both}
+.g-arrive-a{animation:gArriveA 1.6s .35s cubic-bezier(.2,.75,.25,1) both}
+.g-arrive-b{animation:gArriveB 1.6s .55s cubic-bezier(.2,.75,.25,1) both}
+@keyframes gArriveP{0%{opacity:0;transform:translate(170px,-300px) scale(.3) rotate(-18deg)}45%{opacity:1}100%{opacity:1;transform:translate(-62px,0) scale(1)}}
+@keyframes gArriveA{0%{opacity:0;transform:translate(190px,260px) scale(.3) rotate(18deg)}45%{opacity:1}100%{opacity:1;transform:translate(64px,74px) scale(1)}}
+@keyframes gArriveB{0%{opacity:0;transform:translate(-190px,-280px) scale(.3) rotate(-18deg)}45%{opacity:1}100%{opacity:1;transform:translate(-64px,74px) scale(1)}}
+.g-beam{filter:drop-shadow(0 0 6px rgba(234,206,148,.7))}
+.g-beam .p-draw{animation-duration:1.3s;animation-delay:.2s}
+.g-beam-fade{animation:gBeamFade 2.6s ease both}
+@keyframes gBeamFade{0%,55%{opacity:1}100%{opacity:0}}
+.g-shock{position:absolute;left:50%;top:50%;width:140px;height:140px;margin:-70px 0 0 -70px;border-radius:50%;border:2px solid rgba(234,206,148,.9);animation:gShock 1.5s cubic-bezier(.1,.6,.3,1) both}
+.g-shock.s2{animation-delay:.22s;border-width:1px}
+@keyframes gShock{from{opacity:1;transform:scale(.25)}to{opacity:0;transform:scale(6.5)}}
+.g-flash{animation:gFlash 1.1s ease-out both}
+@keyframes gFlash{0%{opacity:.85}100%{opacity:0}}
+.p-filebtn:focus-within{outline:2px solid #EACE94;outline-offset:3px}
+.p-step-now{animation:pLive 2.2s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.g-ring,.g-ctr,.g-depth,.g-streak,.g-launch,.g-arrive-p,.g-arrive-a,.g-arrive-b,.g-shock{animation:none !important}.g-arrive-p{transform:translate(-62px,0)}.g-arrive-a{transform:translate(64px,74px)}.g-arrive-b{transform:translate(-64px,74px)}.g-streak,.g-shock{display:none}}

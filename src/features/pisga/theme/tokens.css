@@ -1,0 +1,45 @@
+/* Design tokens — "פסגה – כחול וזהב", night side (DESIGN.md §1). */
+:root {
+  --c-field: #0a1638;
+  --c-field-lift: radial-gradient(130% 55% at 50% 0%, #17306e 0%, #0e1e4a 48%, #0a1638 100%);
+  --c-deep: #071029;
+  --c-surface: linear-gradient(180deg, #13265a 0%, #0f1f4b 100%);
+  --c-surface-top: #13265a;
+  --c-surface-bottom: #0f1f4b;
+  --c-raised: #152a5e;
+  --c-input: #0b1840;
+  --c-line: #263a6e;
+  --c-line-strong: #3a5089;
+  --c-text: #f7f3e9;
+  --c-text-soft: #cfd6e4;
+  --c-text-muted: #a9b5cf;
+  --c-placeholder: #7f8dae;
+  --c-cool: #9bb7dd;
+  --c-gold: #c2a063;
+  --c-gold-light: #d9bc7c;
+  --c-gold-text: #eace94;
+  --c-gold-pale: #f3e3b8;
+  --c-gold-wash: #2a2f45;
+  --c-error: #f2b8a0;
+  --c-live: #7fc8a9;
+
+  --g-metal: linear-gradient(180deg, #f3e3b8 0%, #d9bc7c 38%, #b08a45 70%, #e2c88e 100%);
+  --g-metal-avatar: linear-gradient(160deg, #f3e3b8 0%, #d9bc7c 40%, #b08a45 75%, #e2c88e 100%);
+  --g-gold-button: linear-gradient(270deg, #c2a063, #eace94, #d9bc7c, #eace94);
+  --g-gold-rule: linear-gradient(270deg, #c2a063, #eace94, #d9bc7c);
+  --g-gold-bar: linear-gradient(270deg, #c2a063, #eace94);
+
+  /* Radii are tokens: the design system prefers square corners, the app keeps rounded (decision D6). */
+  --r-input: 12px;
+  --r-field: 14px;
+  --r-card: 18px;
+  --r-card-lg: 22px;
+  --r-dialog: 26px;
+  --r-pill: 999px;
+
+  --shadow-card: 0 18px 40px rgba(3, 8, 24, 0.5);
+  --shadow-dialog: 0 30px 70px rgba(0, 0, 0, 0.55);
+
+  --font: Ploni, 'Assistant Variable', Assistant, Arial, sans-serif;
+  --tap: 44px;
+}

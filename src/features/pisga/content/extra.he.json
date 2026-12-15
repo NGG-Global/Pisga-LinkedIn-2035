@@ -1,0 +1,78 @@
+{
+  "_note": "Interface copy added during development for states the approved prototype did not cover (facilitator sign-in, errors, loading). Kept apart from copy.he.json so the approved copy stays untouched. Needs the product owner's review.",
+  "common": {
+    "loading": "טוענים…",
+    "retry": "ניסיון חוזר",
+    "demoBadge": "מצב הדגמה · ללא אבטחה אמיתית",
+    "demoFooter": "מצב הדגמה · הנתונים נשמרים בדפדפן הזה בלבד",
+    "pisgaLogoAlt": "פסגה – המסע הניהולי",
+    "pisgaLogoShort": "פסגה",
+    "maccabiLogoAlt": "מכבי שירותי בריאות",
+    "stepsLabel": "שלבי הפעילות",
+    "filled": "מולא",
+    "cardLabel": "כרטיס LinkedIn 2035"
+  },
+  "errors": {
+    "NETWORK_ERROR": "אין חיבור לשרת כרגע. בדקו את החיבור ונסו שוב.",
+    "SERVER_ERROR": "משהו השתבש. נסו שוב בעוד רגע.",
+    "RATE_LIMITED": "יותר מדי ניסיונות. המתינו רגע ונסו שוב.",
+    "SESSION_FULL": "הפעילות מלאה. פנו למנחה.",
+    "INVALID_INPUT": "הפרטים שהוזנו אינם תקינים. בדקו ונסו שוב.",
+    "nameTooLong": "השם ארוך מדי. אפשר להזין עד 40 תווים.",
+    "submitClosed": "ההגרלה כבר בוצעה, ולכן לא ניתן לשמור את הכרטיס.",
+    "reference": "מזהה פנייה: {id}"
+  },
+  "state": {
+    "loadErrorTitle": "לא הצלחנו לטעון את הפעילות",
+    "reconnecting": "מתחברים מחדש…"
+  },
+  "lightbox": {
+    "readyTitleSolo": "ההגרלה בוצעה",
+    "readyButtonSolo": "להמשך"
+  },
+  "photo": {
+    "groupLabel": "בחירת תמונה לכרטיס"
+  },
+  "admin": {
+    "loginTitle": "כניסת מנחה",
+    "loginBody": "הזינו את קוד המנחה כדי לנהל את הפעילות.",
+    "loginLabel": "קוד מנחה",
+    "loginButton": "כניסה",
+    "loginLoading": "נכנסים…",
+    "loginError": "הקוד שהוזן אינו נכון.",
+    "loginDemoBody": "גרסת הדגמה: הנתונים נשמרים בדפדפן הזה בלבד, ואין כאן אבטחה אמיתית.",
+    "loginDemoButton": "כניסה למצב הדגמה",
+    "logout": "יציאה",
+    "facilitator": "מנחה",
+    "sessionExpired": "פג תוקף הכניסה. יש להיכנס מחדש.",
+    "newSessionLabel": "שם הפעילות",
+    "newSessionDefault": "LinkedIn 2035",
+    "newSessionCreate": "יצירה",
+    "newSessionCreating": "יוצרים…",
+    "noSessions": "עדיין אין סשנים. צרו סשן חדש כדי להתחיל.",
+    "pickSession": "בחרו סשן מהרשימה או צרו סשן חדש.",
+    "created": "נוצר {time}",
+    "sessionNotFound": "הסשן לא נמצא.",
+    "backToSessions": "חזרה לרשימת הסשנים",
+    "updatedAt": "עודכן {time}",
+    "qrAlt": "קוד QR להצטרפות לפעילות",
+    "copyFailed": "לא הצלחנו להעתיק. אפשר לסמן את הקישור ולהעתיק ידנית.",
+    "dialogStale": "המספרים התעדכנו מאז שנפתח החלון. בדקו ואשרו שוב.",
+    "dialogNoSubmissions": "אין עדיין כרטיסים מוכנים, ולכן לא ניתן להגריל.",
+    "dialogError": "ההגרלה לא בוצעה. נסו שוב.",
+    "dialogForecastPairOne": "צפי: זוג אחד{trio}.",
+    "dialogForecastTrioOnly": "צפי: שלישייה אחת.",
+    "unmatchedSolo": "הגיש/ה כרטיס ונותר/ה ללא שותף",
+    "eyebrow": "פסגה · מפגש 01",
+    "demoPanel": "בקר הדגמה · לא חלק מהממשק",
+    "demoAdd": "מצטרף חדש",
+    "demoSubmit": "הגשת כרטיס",
+    "demoOffline": "ניתוק וחזרה",
+    "demoReset": "איפוס"
+  },
+  "projection": {
+    "qrAlt": "קוד QR להצטרפות לפעילות",
+    "unavailable": "הפעילות אינה זמינה",
+    "unavailableBody": "הקישור אינו תקין. פנו למנחה."
+  }
+}
